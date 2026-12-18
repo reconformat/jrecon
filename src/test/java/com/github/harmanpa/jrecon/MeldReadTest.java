@@ -23,39 +23,33 @@
  */
 package com.github.harmanpa.jrecon;
 
-import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
 import java.io.File;
-import java.io.FileNotFoundException;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- *
- * @author pete
+ * Reads fullRobot.mld, written by the Python 2 pyrecon.
  */
 public class MeldReadTest {
 
+    static final File FULL_ROBOT = new File("src/test/resources/samples/fullRobot.mld");
+
     @Test
-    public void test() {
-        try {
-            File f = new File(new File(System.getProperty("user.dir")), "src/test/resources/samples/fullRobot.mld");
-            MeldReader meldReader = new MeldReader(new FileRandomAccessResource(f));
-            for (ReconTable table : meldReader.getTables().values()) {
-                System.out.println(table.getName());
-                for(String signal : table.getSignals()) {
-                    System.out.println("\t" + signal + " " + table.getSignal(signal).length);
-                }
+    public void readsEveryVariable() throws Exception {
+        MeldReader reader = new MeldReader(new FileRandomAccessResource(FULL_ROBOT));
+        assertEquals(2, reader.getTables().size());
+        int variables = 0;
+        for (ReconTable table : reader.getTables().values()) {
+            int length = table.getSignal(table.getSignals()[0]).length;
+            for (String signal : table.getSignals()) {
+                assertEquals(length, table.getSignal(signal).length, signal);
+                variables++;
             }
-            for(ReconObject object : meldReader.getObjects().values()) {
-                System.out.println(object.getName());
-                for(String field : object.getFields().keySet()) {
-                    System.out.println("\t" + field);
-                }
-            }
-        } catch (ReconException | FileNotFoundException ex) {
-            ex.printStackTrace();
-            Assert.fail(ex.getMessage());
         }
+        assertEquals(5901, variables);
+        assertTrue(reader.getObjects().isEmpty());
+        reader.close();
     }
 }
