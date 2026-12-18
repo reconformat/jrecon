@@ -148,6 +148,20 @@ public final class Transforms {
     }
 
     /**
+     * Applies a transform to doubles, in place (booleans and other types
+     * can't be in a double[], so inv is a negation).
+     */
+    public static double[] applyDoubles(double[] values, String transform) {
+        Transform t = forReading(transform);
+        if (t != null) {
+            for (int i = 0; i < values.length; i++) {
+                values[i] = t.inverse ? -values[i] : values[i] * t.scale + t.offset;
+            }
+        }
+        return values;
+    }
+
+    /**
      * Applies a transform and returns the values as {@code c}, converting
      * numbers where that loses nothing (see {@link Collections#castArray}).
      *

@@ -63,6 +63,11 @@ public class FileRandomAccessResource implements RandomAccessResource {
     }
 
     @Override
+    public long size() throws IOException {
+        return this.file.length();
+    }
+
+    @Override
     public void write(long location, byte[] bytes) throws IOException {
         this.file.seek(location);
         this.file.write(bytes);

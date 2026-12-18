@@ -183,6 +183,20 @@
                     </execution>
                 </executions>
             </plugin>
+            <plugin>
+                <!-- A stable module name for the module path. Not a module-info.java:
+                     msgpack-core declares no module name, so requiring it would mean a
+                     name guessed from its file name. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Automatic-Module-Name>com.github.harmanpa.jrecon</Automatic-Module-Name>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

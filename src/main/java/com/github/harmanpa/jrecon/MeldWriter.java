@@ -332,6 +332,35 @@ public class MeldWriter extends ReconWriter {
 
         @Override
         public void setSignal(String signal, Object... data) throws ReconException {
+            checkWritable(signal);
+            try {
+                writeColumn(signal, packColumn(data));
+            } catch (IOException ex) {
+                throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
+            }
+        }
+
+        /** Writes a column of doubles without boxing them. */
+        @Override
+        public void setDoubles(String signal, double[] values) throws ReconException {
+            checkWritable(signal);
+            try {
+                MessageBufferPacker packer = MessagePack.newDefaultBufferPacker();
+                packer.packArrayHeader(values.length);
+                for (double v : values) {
+                    if (single) {
+                        packer.packFloat((float) v);
+                    } else {
+                        packer.packDouble(v);
+                    }
+                }
+                writeColumn(signal, packer.toByteArray());
+            } catch (IOException ex) {
+                throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
+            }
+        }
+
+        private void checkWritable(String signal) throws ReconException {
             checkFinalized();
             if (getAlias(signal) != null) {
                 throw new ReconException(signal + " is an alias: write its signal, " + getAlias(signal).getOf());
@@ -340,9 +369,12 @@ public class MeldWriter extends ReconWriter {
             if (offsetLengths.containsKey(signal)) {
                 throw new FinalizedException("Signal " + signal + " already written");
             }
+        }
+
+        private void writeColumn(String signal, byte[] packed) throws ReconException {
             try {
                 long offset = offset();
-                byte[] bytes = packColumn(data);
+                byte[] bytes = packed;
                 if (isCompressed()) {
                     bytes = Compression.compress(bytes);
                 }

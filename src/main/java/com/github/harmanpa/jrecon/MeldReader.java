@@ -23,15 +23,18 @@
  */
 package com.github.harmanpa.jrecon;
 
+import org.msgpack.core.MessageFormat;
+import com.github.harmanpa.jrecon.io.HttpRandomAccessResource;
+import com.github.harmanpa.jrecon.io.ChannelRandomAccessResource;
+import java.nio.file.Path;
+import java.net.URI;
 import org.msgpack.core.MessagePackException;
 import com.github.harmanpa.jrecon.utils.Collections;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
-import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
 import com.github.harmanpa.jrecon.io.RandomAccessResource;
 import com.github.harmanpa.jrecon.utils.Compression;
 import com.github.harmanpa.jrecon.utils.Transforms;
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,8 +51,21 @@ public class MeldReader extends ReconReader {
 
     private final RandomAccessResource resource;
 
-    public MeldReader(File file) throws FileNotFoundException {
-        this(new FileRandomAccessResource(file));
+    public MeldReader(File file) throws IOException {
+        this(file.toPath());
+    }
+
+    /** Opens a file read-only. */
+    public MeldReader(Path path) throws IOException {
+        this(new ChannelRandomAccessResource(path));
+    }
+
+    /**
+     * A meld at a URL ({@code http(s)}: one Range request per column, plus
+     * one or two for the header) or a {@code file:} URI.
+     */
+    public MeldReader(URI uri) throws IOException {
+        this(HttpRandomAccessResource.isHttp(uri) ? new HttpRandomAccessResource(uri) : new ChannelRandomAccessResource(Path.of(uri)));
     }
     
     public MeldReader(RandomAccessResource resource) {
@@ -204,6 +220,39 @@ public class MeldReader extends ReconReader {
         return isCompressed() ? Compression.decompress(bytes) : bytes;
     }
 
+    /** A column as doubles, untransformed, decoded without boxing. */
+    protected double[] readDoubles(OffsetLength offsetLength, String signal) throws ReconException {
+        try {
+            byte[] bytes = readBlock(offsetLength, "signal " + signal);
+            try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
+                int n = unpacker.unpackArrayHeader();
+                double[] out = new double[n];
+                for (int i = 0; i < n; i++) {
+                    MessageFormat format = unpacker.getNextFormat();
+                    switch (format.getValueType()) {
+                        case FLOAT:
+                            out[i] = unpacker.unpackDouble();
+                            break;
+                        case INTEGER:
+                            out[i] = format == MessageFormat.UINT64
+                                    ? unpacker.unpackBigInteger().doubleValue() : unpacker.unpackLong();
+                            break;
+                        case NIL:
+                            unpacker.unpackNil();
+                            out[i] = Double.NaN;
+                            break;
+                        default:
+                            throw new ReconException(signal + " holds a " + format.getValueType().name().toLowerCase()
+                                    + " value, which is not a number");
+                    }
+                }
+                return out;
+            }
+        } catch (IOException | MessagePackException ex) {
+            throw new ReconException("Failed to read signal " + signal, ex);
+        }
+    }
+
     /** A column's stored values, untransformed. */
     protected Object[] readSignal(OffsetLength offsetLength, String signal) throws ReconException {
         try {
@@ -274,6 +323,15 @@ public class MeldReader extends ReconReader {
                 throw new ReconException("Signal " + signal + " not found");
             }
             return Transforms.applyArray(c, readSignal(ol, signal), transforms.getOrDefault(signal, ""));
+        }
+
+        @Override
+        public double[] getDoubles(String signal) throws ReconException {
+            OffsetLength ol = offsets.get(signal);
+            if (ol == null) {
+                throw new ReconException("Signal " + signal + " not found");
+            }
+            return Transforms.applyDoubles(readDoubles(ol, signal), transforms.getOrDefault(signal, ""));
         }
     }
 

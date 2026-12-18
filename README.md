@@ -23,6 +23,30 @@ jrecon depends on `msgpack-core` and `commons-compress`. CSV conversion
 (`com.github.harmanpa.jrecon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
 optional dependency: add it to your own build to use that class.
 
+## Usage
+
+```java
+// Read a meld: a file, or a URL read with HTTP Range requests (one per variable)
+try (MeldReader meld = new MeldReader(URI.create("https://example.com/results.mld"))) {
+    ReconTable table = meld.getTables().get("T");
+    double[] speed = table.getDoubles("speed");     // aliases come back transformed
+    Object[] mode = table.getSignal("mode");        // any type
+}
+
+// Write a wall while a simulation runs, then convert it to a meld
+try (WallWriter wall = new WallWriter(new File("run.wll"))) {
+    ReconTable t = wall.addTable("T", "time", "x");
+    t.addAlias("minus_x", "x", "inv");
+    wall.finalizeDefinitions();
+    t.addRow(0.0, 1.5);
+    wall.flush();
+}
+Meld.wallToMeld(new File("run.wll"), new File("run.mld"));
+```
+
+`new MeldWriter(file, compressed, single, large)` writes a meld directly: `single` stores float 32
+data, `large` allows files of 4 GiB or more.
+
 
 # Recon File Format
 

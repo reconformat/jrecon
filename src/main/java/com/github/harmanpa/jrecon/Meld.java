@@ -103,6 +103,8 @@ public class Meld {
                 writerTable.setSignal(signal, table.getSignal(signal));
                 writer.flush();
             }
+            // The wall reader decodes a table's columns together: free them
+            reader.release(table.getName());
         }
         // Write
         writer.close();
