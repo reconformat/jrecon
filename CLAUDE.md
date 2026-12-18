@@ -25,7 +25,8 @@ Sibling implementations: `../pyrecon` (reference), `../crecon` (C).
 - Tests assert values (the original ones only printed). `MeldRemoteReadTest` is tagged `network`
   (reads `fullRobot.mld` from raw.githubusercontent.com). `ConformanceTest` checks the raw header
   msgpack jrecon writes against CLARIFICATIONS.md and reads a hand-built header full of nils and
-  unknown keys.
+  unknown keys. `CorrectnessTest` covers value decoding, transforms, meld objects, float 32, large
+  melds (offsets beyond 4 GiB via a virtual `RandomAccessResource`) and truncated walls.
 - Dependencies: `msgpack-core` and `commons-compress` (bz2; it brings commons-codec, -io and
   -lang3). `commons-csv` is `optional`, used only by `csv/Csv`; a second Surefire execution
   (`without-commons-csv`) runs the other tests with it off the classpath, so nothing else may
@@ -39,13 +40,17 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 - `ReconFile` - common abstract API: tables, objects, file metadata, `finalizeDefinitions()`, `flush()`.
 - `ReconWriter` / `ReconReader` - shared writer/reader bases. Writers build everything in an
   8 MB-initial `ExpandableByteBuffer` and pack msgpack by hand with `MessageBufferPacker`;
-  `objectToValue` maps Java types (boxed/primitive numbers, String, Map, arrays) to msgpack values.
+  `objectToValue` maps Java types (numbers incl. `BigInteger`, booleans, String, `byte[]` as
+  binary, any `Map`/`Collection`, arrays, nil) to msgpack values.
   Readers parse the header lazily on first access (`readHeader`).
 - `WallWriter` / `WallReader` - wall format. `WallReader` reads the whole entry stream into memory
   (`List<Row>`) on first data access.
-- `MeldWriter` / `MeldReader` - meld format. `MeldWriter` writes the header once with
-  5 bytes reserved per offset (`writeOffset`) and rewrites it in place via
-  `RandomAccessFile` as columns are written. `MeldReader` reads through a `RandomAccessResource`
+- `MeldWriter` / `MeldReader` - meld format. `MeldWriter(file, compressed, single, large)` writes
+  the header once with 5 bytes reserved per offset (9 with `large`; `writeOffset`) and rewrites it
+  in place via `RandomAccessFile` as columns are written. Without `large`, a block that would start
+  at or be 4 GiB or more is refused before it is written (`checkSize`). `single` stores
+  floating-point column data as float 32; the header keeps float 64. Each column is written once;
+  objects are written at the first `flush()` after `finalizeDefinitions()`. `MeldReader` reads through a `RandomAccessResource`
   (`io/FileRandomAccessResource`, `io/HttpRandomAccessResource`: JDK `java.net.http`, one shared
   client or one passed in, Range requests, redirects followed, a 200 (Range ignored) handled).
   `io/HttpRandomAccessResourceTest` uses an in-process `com.sun.net.httpserver` server.
@@ -71,21 +76,23 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 - Cross-check: files written by jrecon read identically with `recon dump` (pyrecon) and
   `../recon-spec/tools/reference_reader.py`.
 
-## Known spec deviations (J4 and later; verify against SPEC.md before relying on behaviour)
-
-- `MeldObjectWriter.writeData` and `MeldTableWriter.setSignal` have inverted "already written"
-  checks, and `flush()` only writes objects that already have an offset: **meld objects are never
-  written** (they read as missing data). J4.
-- Offsets/lengths are `int` (2 GiB limit; larger offsets are refused on read); `valueToObject`
-  truncates integers with `asInt()`; `arrayToObject` switches on the array's own type, so
-  non-nested arrays inside maps fail. J4.
-- `Transforms` parses numbers with a locale-dependent `NumberFormat` and throws on unknown
-  transforms (spec: ignore and warn). J4.
+- Values read: nil → null, integers → `Integer`, `Long` or `BigInteger` (smallest that fits),
+  floats → `Double`, binary → `byte[]`. Arrays become `Boolean[]`/`Double[]`/`Integer[]`/
+  `Long[]`/`String[]` when uniform, else `Object[]`. `getSignal(name, c)` converts numbers to `c`
+  only where nothing is lost (`Collections.castArray`), else throws.
+- Offsets and lengths are `long`; a single block must be under 2 GiB to be read into an array.
+- `utils/Transforms` follows section 8: strict 8.1 grammar (spaces ignored, `Double.parseDouble`),
+  `aff` gives a `Double` for any number and leaves booleans unchanged, `inv` is logical not on
+  booleans. Readers log an invalid transform once (java.util.logging) and return the values
+  untransformed; `addAlias` refuses one.
+- `WallReader` stops after the last complete entry when the file ends in an incomplete or
+  undecodable one, logs a warning and sets `isTruncated()` (section 9). Short reads are looped
+  (`readNBytes`, `FileRandomAccessResource.read`).
 
 ## Fixtures
 
 `src/test/resources/samples/`: `fullRobot.mld` (written by pyrecon), `test.wll` (written by crecon,
-100 000 rows), `broken_test.wll` (corrupt entry length after the first entry). These are
+100 000 rows), `broken_test.wll` (its first entry's length is 0, so no rows can be read and it reads as truncated). These are
 cross-implementation fixtures.
 
 The work plan for modernising all implementations is in `../PLAN.md`.

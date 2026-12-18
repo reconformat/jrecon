@@ -30,27 +30,27 @@ import java.io.Serializable;
  * @author pete
  */
 public class OffsetLength implements Serializable {
-    private final int offset;
-    private final int length;
+    private final long offset;
+    private final long length;
 
-    public OffsetLength(int offset, int length) {
+    public OffsetLength(long offset, long length) {
         this.offset = offset;
         this.length = length;
     }
 
-    public int getOffset() {
+    public long getOffset() {
         return offset;
     }
 
-    public int getLength() {
+    public long getLength() {
         return length;
     }
 
     @Override
     public int hashCode() {
         int hash = 7;
-        hash = 37 * hash + this.offset;
-        hash = 37 * hash + this.length;
+        hash = 37 * hash + Long.hashCode(this.offset);
+        hash = 37 * hash + Long.hashCode(this.length);
         return hash;
     }
 

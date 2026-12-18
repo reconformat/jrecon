@@ -23,6 +23,7 @@
  */
 package com.github.harmanpa.jrecon;
 
+import org.msgpack.core.MessagePackException;
 import com.github.harmanpa.jrecon.utils.Collections;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
@@ -109,8 +110,8 @@ public class MeldReader extends ReconReader {
                         if (variable == null) {
                             continue;
                         }
-                        int index = -1;
-                        int length = -1;
+                        long index = -1;
+                        long length = -1;
                         String transform = "";
                         int nData = readMapHeader(unpacker);
                         for (int k = 0; k < nData; k++) {
@@ -159,8 +160,8 @@ public class MeldReader extends ReconReader {
     @Override
     protected final ReconObject visitObject(String name, MessageUnpacker unpacker) throws IOException {
         Map<String, Object> objectMeta = null;
-        int index = -1;
-        int length = -1;
+        long index = -1;
+        long length = -1;
         int mapLength = readMapHeader(unpacker);
         for (int i = 0; i < mapLength; i++) {
             String entryName = readKey(unpacker);
@@ -186,54 +187,48 @@ public class MeldReader extends ReconReader {
         return new MeldObjectReader(name, objectMeta == null ? new HashMap<>() : objectMeta, offsetLength);
     }
 
-    protected <T> T[] readSignal(Class<T> t, OffsetLength offsetLength) throws ReconException {
-        checkWritten(offsetLength, "signal");
-        try {
-            byte[] bytes = new byte[offsetLength.getLength()];
-            if (offsetLength.getLength() == resource.read(offsetLength.getOffset(), bytes)) {
-                if (isCompressed()) {
-                    bytes = Compression.decompress(bytes);
-                }
-                T[] out;
-                try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
-                    int arrayLength = unpacker.unpackArrayHeader();
-                    out = Collections.newArray(t, arrayLength);
-                    for (int i = 0; i < arrayLength; i++) {
-                        out[i] = (T) readObject(unpacker);
-                    }
-                }
-                return out;
-            }
-            throw new ReconException("Failed to read signal at location");
-        } catch (IOException ex) {
-            throw new ReconException("Failed to read signal", ex);
-        }
-    }
-
-    /** A placeholder offset or length means the data was never written (6.4). */
-    private static void checkWritten(OffsetLength offsetLength, String what) throws ReconException {
+    /** Reads (and decompresses) the block at an offset. */
+    private byte[] readBlock(OffsetLength offsetLength, String what) throws ReconException, IOException {
         if (offsetLength.getOffset() <= 0 || offsetLength.getLength() <= 0) {
+            // A placeholder: the data was never written (6.4)
             throw new ReconException("Missing data: the " + what + " was never written");
         }
+        if (offsetLength.getLength() > Integer.MAX_VALUE - 8) {
+            throw new ReconException("The " + what + " is " + offsetLength.getLength()
+                    + " bytes: blocks of 2 GiB or more cannot be read");
+        }
+        byte[] bytes = new byte[(int) offsetLength.getLength()];
+        if (bytes.length != resource.read(offsetLength.getOffset(), bytes)) {
+            throw new ReconException("The " + what + " runs past the end of the file");
+        }
+        return isCompressed() ? Compression.decompress(bytes) : bytes;
     }
 
-    protected Map<String, Object> readObject(OffsetLength offsetLength) throws ReconException {
-        checkWritten(offsetLength, "object");
+    /** A column's stored values, untransformed. */
+    protected Object[] readSignal(OffsetLength offsetLength, String signal) throws ReconException {
         try {
-            byte[] bytes = new byte[offsetLength.getLength()];
-            if (offsetLength.getLength() == resource.read(offsetLength.getOffset(), bytes)) {
-                if (isCompressed()) {
-                    bytes = Compression.decompress(bytes);
-                }
-                Map<String, Object> out;
-                try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
-                    out = visitMetaMap(unpacker);
+            byte[] bytes = readBlock(offsetLength, "signal " + signal);
+            try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
+                int arrayLength = unpacker.unpackArrayHeader();
+                Object[] out = new Object[arrayLength];
+                for (int i = 0; i < arrayLength; i++) {
+                    out[i] = readObject(unpacker);
                 }
                 return out;
             }
-            throw new ReconException("Failed to read object at location");
-        } catch (IOException ex) {
-            throw new ReconException("Failed to read object", ex);
+        } catch (IOException | MessagePackException ex) {
+            throw new ReconException("Failed to read signal " + signal, ex);
+        }
+    }
+
+    protected Map<String, Object> readObject(OffsetLength offsetLength, String name) throws ReconException {
+        try {
+            byte[] bytes = readBlock(offsetLength, "object " + name);
+            try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
+                return visitMetaMap(unpacker);
+            }
+        } catch (IOException | MessagePackException ex) {
+            throw new ReconException("Failed to read object " + name, ex);
         }
     }
 
@@ -265,20 +260,20 @@ public class MeldReader extends ReconReader {
 
         @Override
         public Object[] getSignal(String signal) throws ReconException {
-            OffsetLength ol = offsets.get(signal);
-            if (ol == null) {
-                throw new ReconException("Signal " + signal + " not found");
-            }
-            return Transforms.applyArray(Object.class, readSignal(Object.class, ol), transforms.containsKey(signal) ? transforms.get(signal) : "");
+            return getSignal(signal, Object.class);
         }
 
+        /**
+         * A variable's values, transformed if it is an alias, as {@code c}
+         * (numbers are converted where that loses nothing).
+         */
         @Override
         public <T> T[] getSignal(String signal, Class<T> c) throws ReconException {
             OffsetLength ol = offsets.get(signal);
             if (ol == null) {
                 throw new ReconException("Signal " + signal + " not found");
             }
-            return Transforms.applyArray(c, readSignal(c, ol), transforms.containsKey(signal) ? transforms.get(signal) : "");
+            return Transforms.applyArray(c, readSignal(ol, signal), transforms.getOrDefault(signal, ""));
         }
     }
 
@@ -293,7 +288,7 @@ public class MeldReader extends ReconReader {
 
         @Override
         public Map<String, Object> getFields() throws ReconException {
-            return readObject(ol);
+            return readObject(ol, getName());
         }
     }
 }

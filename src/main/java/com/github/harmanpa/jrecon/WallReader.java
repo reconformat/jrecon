@@ -23,6 +23,8 @@
  */
 package com.github.harmanpa.jrecon;
 
+import java.util.logging.Logger;
+import java.util.logging.Level;
 import com.github.harmanpa.jrecon.utils.Collections;
 import java.util.LinkedHashMap;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
@@ -50,7 +52,9 @@ import org.msgpack.value.Value;
  */
 public class WallReader extends ReconReader {
 
+    private static final Logger LOG = Logger.getLogger(WallReader.class.getName());
     private final InputStream stream;
+    private boolean truncated;
     private List<Row> rows;
 
     public WallReader(File file) throws IOException {
@@ -69,7 +73,7 @@ public class WallReader extends ReconReader {
     @Override
     protected final byte[] readFixedHeaderBytes() throws IOException {
         byte[] fixed = new byte[18];
-        if (18 != this.stream.read(fixed)) {
+        if (18 != this.stream.readNBytes(fixed, 0, 18)) {
             throw new IOException("Could not read fixed header");
         }
         return fixed;
@@ -78,7 +82,7 @@ public class WallReader extends ReconReader {
     @Override
     protected final byte[] readVariableHeaderBytes(int size) throws IOException {
         byte[] variableHeaderBytes = new byte[size];
-        if (size != this.stream.read(variableHeaderBytes)) {
+        if (size != this.stream.readNBytes(variableHeaderBytes, 0, size)) {
             throw new IOException("Could not read variable header");
         }
         return variableHeaderBytes;
@@ -151,30 +155,63 @@ public class WallReader extends ReconReader {
         return new WallObjectReader(name, objectMeta);
     }
 
+    /**
+     * Reads every entry. A wall still being written, or whose writer was
+     * interrupted, can end in an incomplete entry: reading stops after the
+     * last complete one, with a warning, and {@link #isTruncated()} is true
+     * (CLARIFICATIONS 9). An entry that is complete but not valid msgpack is
+     * treated the same way.
+     */
     private List<Row> readRows() throws ReconException, IOException {
         if (rows == null) {
-            rows = new ArrayList<>(1000);
+            List<Row> read = new ArrayList<>(1000);
             byte[] four = new byte[4];
-            boolean complete = false;
-            while (!complete) {
-                switch (this.stream.read(four)) {
-                    case -1:
-                        complete = true;
-                        break;
-                    case 4:
-                        int size = ByteBuffer.wrap(four).order(ByteOrder.BIG_ENDIAN).getInt();
-                        byte[] rowBytes = new byte[size];
-                        if (size != this.stream.read(rowBytes)) {
-                            throw new ReconException("Failed to read size of next row");
-                        }
-                        rows.add(visitRow(MessagePack.newDefaultUnpacker(rowBytes)));
-                        break;
-                    default:
-                        throw new ReconException("Failed to read size of next row");
+            while (true) {
+                int n = this.stream.readNBytes(four, 0, 4);
+                if (n == 0) {
+                    break;
                 }
+                if (n < 4) {
+                    truncated("an incomplete entry length", read.size());
+                    break;
+                }
+                long size = Integer.toUnsignedLong(ByteBuffer.wrap(four).order(ByteOrder.BIG_ENDIAN).getInt());
+                if (size > Integer.MAX_VALUE - 8) {
+                    truncated("an entry length of " + size + " bytes", read.size());
+                    break;
+                }
+                // readNBytes(int) allocates as it reads, so a damaged length
+                // can't make it allocate more than the file holds
+                byte[] rowBytes = this.stream.readNBytes((int) size);
+                if (rowBytes.length < size) {
+                    truncated("an entry of " + size + " bytes with " + rowBytes.length + " left", read.size());
+                    break;
+                }
+                Row row;
+                try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(rowBytes)) {
+                    row = visitRow(unpacker);
+                } catch (IOException | RuntimeException ex) { // MessagePackException is a RuntimeException
+                    truncated("an entry that is not valid msgpack (" + ex.getMessage() + ")", read.size());
+                    break;
+                }
+                read.add(row);
             }
+            rows = read;
         }
         return rows;
+    }
+
+    private void truncated(String what, int entries) {
+        truncated = true;
+        LOG.log(Level.WARNING, "Wall ends in {0} after {1} complete entries: reading stops there", new Object[]{what, entries});
+    }
+
+    /**
+     * True if the wall ended in an incomplete or undecodable entry, which was
+     * ignored (known once data has been read).
+     */
+    public boolean isTruncated() {
+        return truncated;
     }
 
     private Row visitRow(MessageUnpacker unpacker) throws IOException, ReconException {
@@ -276,16 +313,13 @@ public class WallReader extends ReconReader {
             // none for a signal
             String transform = getSignalTransform(signal);
             try {
-                List<T> out = new ArrayList<>(readRows().size());
+                List<Object> out = new ArrayList<>(readRows().size());
                 for (Row row : readRows()) {
                     if (getName().equals(row.getName())) {
-                        @SuppressWarnings("unchecked")
-                        T value = (T) row.getColumn(index);
-                        out.add(value);
+                        out.add(row.getColumn(index));
                     }
                 }
-                // One parse of the transform for the whole column
-                return Transforms.applyArray(c, out.toArray(Collections.newArray(c, out.size())), transform);
+                return Transforms.applyArray(c, out.toArray(), transform);
             } catch (IOException ex) {
                 throw new ReconException("Failed to read signal " + signal, ex);
             }

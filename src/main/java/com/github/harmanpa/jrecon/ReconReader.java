@@ -23,6 +23,7 @@
  */
 package com.github.harmanpa.jrecon;
 
+import org.msgpack.value.IntegerValue;
 import java.util.List;
 import java.util.ArrayList;
 import org.msgpack.value.ValueType;
@@ -66,7 +67,11 @@ public abstract class ReconReader extends ReconFile implements Serializable {
         if (!getFileTypeString().equals(new String(Arrays.copyOf(fixed, 14)))) {
             throw new IOException("Incorrect file type");
         }
-        return ByteBuffer.wrap(Arrays.copyOfRange(fixed, 14, 18)).getInt();
+        long size = Integer.toUnsignedLong(ByteBuffer.wrap(Arrays.copyOfRange(fixed, 14, 18)).getInt());
+        if (size > Integer.MAX_VALUE - 8) {
+            throw new IOException("Header of " + size + " bytes is too large to read");
+        }
+        return (int) size;
     }
 
     protected abstract String getFileTypeString();
@@ -186,15 +191,16 @@ public abstract class ReconReader extends ReconFile implements Serializable {
 
     /**
      * An offset or length; -1 if it is not an integer (an unwritten
-     * placeholder: missing data, CLARIFICATIONS 6.4).
+     * placeholder: missing data, CLARIFICATIONS 6.4) or is beyond what a
+     * file can hold.
      */
-    protected static int readOffset(MessageUnpacker unpacker) throws IOException {
+    protected static long readOffset(MessageUnpacker unpacker) throws IOException {
         if (nextIs(unpacker, ValueType.INTEGER)) {
-            long value = unpacker.unpackLong();
-            if (value < 0 || value > Integer.MAX_VALUE) {
-                throw new IOException("Offsets of 2 GiB or more are not supported yet: " + value);
+            IntegerValue value = unpacker.unpackValue().asIntegerValue();
+            if (value.isInLongRange() && value.toLong() >= 0) {
+                return value.toLong();
             }
-            return (int) value;
+            return -1;
         }
         unpacker.skipValue();
         return -1;
@@ -205,63 +211,88 @@ public abstract class ReconReader extends ReconFile implements Serializable {
         return valueToObject(value);
     }
 
+    /**
+     * A msgpack value as Java: nil as null, booleans, integers as
+     * {@code Integer}, {@code Long} or {@code BigInteger} (the smallest that
+     * holds the value), floats (32 or 64 bit) as {@code Double}, strings,
+     * binary as {@code byte[]}, arrays (see {@link #arrayToObject}) and maps.
+     * Extension values are returned as null.
+     */
     protected final Object valueToObject(Value value) throws IOException {
         switch (value.getValueType()) {
+            case NIL:
+                return null;
             case ARRAY:
                 return arrayToObject(value.asArrayValue());
             case BOOLEAN:
                 return value.asBooleanValue().getBoolean();
             case FLOAT:
                 return value.asFloatValue().toDouble();
-            case INTEGER:
-                return value.asIntegerValue().asInt();
+            case INTEGER: {
+                IntegerValue i = value.asIntegerValue();
+                if (i.isInIntRange()) {
+                    return i.toInt();
+                }
+                if (i.isInLongRange()) {
+                    return i.toLong();
+                }
+                return i.toBigInteger();
+            }
             case MAP:
                 return mapToObject(value.asMapValue());
             case STRING:
                 return value.asStringValue().asString();
+            case BINARY:
+                return value.asBinaryValue().asByteArray();
             default:
                 return null;
         }
     }
 
+    /**
+     * An array as a Java array: {@code Boolean[]}, {@code Double[]},
+     * {@code Integer[]}, {@code Long[]} or {@code String[]} when every
+     * element is of that type (an {@code Integer} widened to {@code Long}
+     * where needed), else {@code Object[]} of {@link #valueToObject} (mixed
+     * types, nil, nested arrays and maps, binary).
+     */
     protected final Object arrayToObject(ArrayValue array) throws IOException {
-        if (array.size()==0) {
-            return new Object[0];
+        int n = array.size();
+        Object[] values = new Object[n];
+        Class<?> common = null;
+        boolean uniform = n > 0;
+        for (int i = 0; i < n; i++) {
+            Object v = valueToObject(array.get(i));
+            values[i] = v;
+            if (!uniform) {
+                continue;
+            }
+            Class<?> k = v == null ? null : v.getClass();
+            if (k == Integer.class && common == Long.class) {
+                k = Long.class;
+            } else if (k == Long.class && common == Integer.class) {
+                common = Long.class;
+            }
+            if (k == null || !(k == Boolean.class || k == Double.class || k == Integer.class
+                    || k == Long.class || k == String.class) || (common != null && common != k)) {
+                uniform = false;
+            } else {
+                common = k;
+            }
         }
-        switch (array.getValueType()) {
-            case BOOLEAN:
-                Boolean[] out = new Boolean[array.size()];
-                for (int i = 0; i < array.size(); i++) {
-                    out[i] = array.get(i).asBooleanValue().getBoolean();
-                }
-                return out;
-            case FLOAT:
-                Double[] out2 = new Double[array.size()];
-                for (int i = 0; i < array.size(); i++) {
-                    out2[i] = array.get(i).asFloatValue().toDouble();
-                }
-                return out2;
-            case INTEGER:
-                Integer[] out3 = new Integer[array.size()];
-                for (int i = 0; i < array.size(); i++) {
-                    out3[i] = array.get(i).asIntegerValue().asInt();
-                }
-                return out3;
-            case ARRAY:
-                Object[] out5 = new Object[array.size()];
-                for (int i = 0; i < array.size(); i++) {
-                    out5[i] = arrayToObject(array.get(i).asArrayValue());
-                }
-                return out5;
-            case MAP:
-                Object[] out6 = new Object[array.size()];
-                for (int i = 0; i < array.size(); i++) {
-                    out6[i] = mapToObject(array.get(i).asMapValue());
-                }
-                return out6;
-            default:
-                return new Object[0];
+        if (!uniform) {
+            return values;
         }
+        if (common == Long.class) {
+            Long[] out = new Long[n];
+            for (int i = 0; i < n; i++) {
+                out[i] = ((Number) values[i]).longValue();
+            }
+            return out;
+        }
+        Object[] out = (Object[]) java.lang.reflect.Array.newInstance(common, n);
+        System.arraycopy(values, 0, out, 0, n);
+        return out;
     }
 
     protected final Object mapToObject(MapValue map) throws IOException {
