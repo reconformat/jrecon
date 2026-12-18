@@ -23,12 +23,12 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Collections;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
 import com.github.harmanpa.jrecon.io.RandomAccessResource;
 import com.github.harmanpa.jrecon.utils.Compression;
 import com.github.harmanpa.jrecon.utils.Transforms;
-import com.google.common.collect.ObjectArrays;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -189,7 +189,7 @@ public class MeldReader extends ReconReader {
                 T[] out;
                 try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(bytes)) {
                     int arrayLength = unpacker.unpackArrayHeader();
-                    out = ObjectArrays.newArray(t, arrayLength);
+                    out = Collections.newArray(t, arrayLength);
                     for (int i = 0; i < arrayLength; i++) {
                         out[i] = (T) readObject(unpacker);
                     }

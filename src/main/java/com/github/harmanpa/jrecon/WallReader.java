@@ -23,12 +23,10 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Collections;
+import java.util.LinkedHashMap;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.utils.Transforms;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Lists;
-import com.google.common.collect.ObjectArrays;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -193,14 +191,14 @@ public class WallReader extends ReconReader {
                 break;
             case MAP:
                 MapValue mapValue = value.asMapValue();
-                ImmutableMap.Builder<String, Object> builder = ImmutableMap.builder();
+                LinkedHashMap<String, Object> builder = new LinkedHashMap<>();
                 for (Map.Entry<Value, Value> entry : mapValue.map().entrySet()) {
                     String entryKey = entry.getKey().asStringValue().asString();
                     Object entryValue = valueToObject(entry.getValue());
                     builder.put(entryKey, entryValue);
                 }
                 ;
-                row = new Row(name, builder.build());
+                row = new Row(name, Collections.unmodifiable(builder));
                 break;
             default:
                 throw new ReconException("Unknown format of row");
@@ -251,11 +249,13 @@ public class WallReader extends ReconReader {
 
         @Override
         public final String[] getVariables() {
-            List<String> aliasnames = Lists.newArrayList();
+            List<String> aliasnames = new ArrayList<>();
             for (Alias alias : aliases) {
                 aliasnames.add(alias.getAlias());
             }
-            return ObjectArrays.concat(getSignals(), aliasnames.toArray(new String[0]), String.class);
+            List<String> vars = new ArrayList<>(Arrays.asList(getSignals()));
+            vars.addAll(aliasnames);
+            return vars.toArray(new String[0]);
         }
 
         @Override
@@ -286,7 +286,7 @@ public class WallReader extends ReconReader {
                         out.add(Transforms.apply(c, (T) row.getColumn(index), transform));
                     }
                 }
-                return Iterables.toArray(out, c);
+                return out.toArray(Collections.newArray(c, out.size()));
             } catch (IOException ex) {
                 throw new ReconException("Failed to read signal " + signal, ex);
             }

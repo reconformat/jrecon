@@ -23,10 +23,11 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Collections;
+import java.util.LinkedHashMap;
 import com.github.harmanpa.jrecon.exceptions.FinalizedException;
 import com.github.harmanpa.jrecon.exceptions.ReadOnlyException;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
-import com.google.common.collect.ImmutableMap;
 import java.io.IOException;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
@@ -104,13 +105,13 @@ public abstract class ReconReader extends ReconFile implements Serializable {
             }
         }
         if (this.meta == null) {
-            this.meta = ImmutableMap.of();
+            this.meta = Collections.emptyMap();
         }
         if (this.tables == null) {
-            this.tables = ImmutableMap.of();
+            this.tables = Collections.emptyMap();
         }
         if (this.objects == null) {
-            this.objects = ImmutableMap.of();
+            this.objects = Collections.emptyMap();
         }
     }
 
@@ -183,46 +184,46 @@ public abstract class ReconReader extends ReconFile implements Serializable {
         if ((kv.length % 2) != 0) {
             throw new IOException("Found map with odd number of keys+values");
         }
-        ImmutableMap.Builder<Object, Object> builder = ImmutableMap.builder();
+        LinkedHashMap<Object, Object> builder = new LinkedHashMap<>();
         for (int i = 0; i < kv.length; i = i + 2) {
             builder.put(valueToObject(kv[i]), valueToObject(kv[i + 1]));
         }
-        return builder.build();
+        return Collections.unmodifiable(builder);
     }
 
     protected final Map<String, Object> visitMetaMap(MessageUnpacker unpacker) throws IOException {
         int mapLength = unpacker.unpackMapHeader();
-        ImmutableMap.Builder<String, Object> builder = ImmutableMap.builder();
+        LinkedHashMap<String, Object> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
             String name = unpacker.unpackString();
             Object value = readObject(unpacker);
             builder.put(name, value);
         }
-        return builder.build();
+        return Collections.unmodifiable(builder);
     }
 
     protected final Map<String, ReconTable> visitTableMap(MessageUnpacker unpacker) throws IOException {
         int mapLength = unpacker.unpackMapHeader();
-        ImmutableMap.Builder<String, ReconTable> builder = ImmutableMap.builder();
+        LinkedHashMap<String, ReconTable> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
             String name = unpacker.unpackString();
             ReconTable table = visitTable(name, unpacker);
             builder.put(name, table);
         }
-        return builder.build();
+        return Collections.unmodifiable(builder);
     }
 
     protected abstract ReconTable visitTable(String name, MessageUnpacker unpacker) throws IOException;
 
     protected final Map<String, ReconObject> visitObjectMap(MessageUnpacker unpacker) throws IOException {
         int mapLength = unpacker.unpackMapHeader();
-        ImmutableMap.Builder<String, ReconObject> builder = ImmutableMap.builder();
+        LinkedHashMap<String, ReconObject> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
             String name = unpacker.unpackString();
             ReconObject object = visitObject(name, unpacker);
             builder.put(name, object);
         }
-        return builder.build();
+        return Collections.unmodifiable(builder);
     }
 
     protected abstract ReconObject visitObject(String name, MessageUnpacker unpacker) throws IOException;

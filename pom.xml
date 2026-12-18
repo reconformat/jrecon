@@ -38,13 +38,6 @@
         </dependencies>
     </dependencyManagement>
     
-    <repositories>
-        <repository>
-            <id>jitpack.io</id>
-            <url>https://jitpack.io</url>
-        </repository>
-    </repositories>
-    
     <dependencies>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -52,35 +45,22 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>com.google.guava</groupId>
-            <artifactId>guava</artifactId>
-            <version>24.1-jre</version>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.httpcomponents</groupId>
-            <artifactId>httpclient</artifactId>
-            <version>4.5.6</version>
-        </dependency>
-        <dependency>
             <groupId>org.msgpack</groupId>
             <artifactId>msgpack-core</artifactId>
-            <version>0.8.16</version>
+            <version>0.9.12</version>
         </dependency>
         <dependency>
+            <!-- bz2 for compressed melds -->
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-compress</artifactId>
-            <version>1.18</version>
+            <version>1.28.0</version>
         </dependency>
         <dependency>
+            <!-- Only for com.github.harmanpa.jrecon.csv.Csv: users of it add commons-csv themselves -->
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-csv</artifactId>
-            <version>1.5</version>
-        </dependency>
-        <dependency>
-            <groupId>com.github.harmanpa</groupId>
-            <artifactId>jdsres</artifactId>
-            <version>v1.2.0</version>
-            <scope>test</scope>
+            <version>1.14.1</version>
+            <optional>true</optional>
         </dependency>
     </dependencies>
   
@@ -183,6 +163,25 @@
                     <!-- A run that finds no tests is a broken build, not a pass. -->
                     <failIfNoSpecifiedTests>true</failIfNoSpecifiedTests>
                 </configuration>
+                <executions>
+                    <execution>
+                        <!-- commons-csv is optional: the rest of jrecon must work without it -->
+                        <id>without-commons-csv</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>org.apache.commons:commons-csv</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                            <excludes>
+                                <exclude>**/CSVTest.java</exclude>
+                            </excludes>
+                            <excludedGroups>network</excludedGroups>
+                            <reportNameSuffix>without-commons-csv</reportNameSuffix>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

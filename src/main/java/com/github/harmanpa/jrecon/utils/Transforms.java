@@ -23,10 +23,8 @@
  */
 package com.github.harmanpa.jrecon.utils;
 
+import java.util.ArrayList;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
-import com.google.common.base.CharMatcher;
-import com.google.common.base.Splitter;
-import com.google.common.collect.ObjectArrays;
 import java.text.NumberFormat;
 import java.text.ParseException;
 import java.util.List;
@@ -39,7 +37,7 @@ public class Transforms {
 
     public static <T> T[] applyArray(Class<T> t, T[] obj, String transform) throws ReconException {
         if ("inv".equals(transform)) {
-            T[] out = ObjectArrays.newArray(t, obj.length);
+            T[] out = Collections.newArray(t, obj.length);
             for (int i = 0; i < obj.length; i++) {
                 out[i] = inverse(obj[i]);
             }
@@ -47,7 +45,7 @@ public class Transforms {
         }
         if (transform.startsWith("aff")) {
             Number[] args = parseAffine(transform);
-            T[] out = ObjectArrays.newArray(t, obj.length);
+            T[] out = Collections.newArray(t, obj.length);
             for (int i = 0; i < obj.length; i++) {
                 out[i] = affine(obj[i], args[0], args[1]);
             }
@@ -100,7 +98,12 @@ public class Transforms {
     }
 
     private static Number[] parseAffine(String transform) throws ReconException {
-        List<String> strs = Splitter.on(CharMatcher.anyOf("(,)")).omitEmptyStrings().splitToList(transform);
+        List<String> strs = new ArrayList<>();
+        for (String part : transform.split("[(,)]")) {
+            if (!part.isEmpty()) {
+                strs.add(part);
+            }
+        }
         Number[] out = new Number[2];
         if (strs.size() == 3) {
             try {

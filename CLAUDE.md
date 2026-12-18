@@ -26,7 +26,11 @@ Sibling implementations: `../pyrecon` (reference), `../crecon` (C).
   (reads `fullRobot.mld` from raw.githubusercontent.com). `WallTest.appliesAliasTransforms` is
   `@Disabled`: `WallReader` looks an alias's transform up under its base signal's name and so never
   applies it; it is fixed with the `wall2meld` rework in J3, which must then enable the test.
-- The `jdsres` test dependency comes from jitpack.io (J2 replaces it).
+- Dependencies: `msgpack-core` and `commons-compress` (bz2; it brings commons-codec, -io and
+  -lang3). `commons-csv` is `optional`, used only by `csv/Csv`; a second Surefire execution
+  (`without-commons-csv`) runs the other tests with it off the classpath, so nothing else may
+  reference it. No Guava (helpers in `utils/Collections`: insertion-ordered, null-tolerant
+  unmodifiable maps) and no Apache HttpClient.
 
 ## Architecture
 
@@ -42,8 +46,10 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 - `MeldWriter` / `MeldReader` - meld format. `MeldWriter` writes the header once with
   5-byte-per-integer worst-case padding (`writeIntegerByteDifference`) and rewrites it in place via
   `RandomAccessFile` as columns are written. `MeldReader` reads through a `RandomAccessResource`
-  (`io/FileRandomAccessResource`, `io/HttpRandomAccessResource` using HTTP Range requests).
-- `Meld` - converters: `wall2meld`, `csv2wall`, `csv2meld` (+ `main` for wall->meld).
+  (`io/FileRandomAccessResource`, `io/HttpRandomAccessResource`: JDK `java.net.http`, one shared
+  client or one passed in, Range requests, redirects followed, a 200 (Range ignored) handled).
+  `io/HttpRandomAccessResourceTest` uses an in-process `com.sun.net.httpserver` server.
+- `Meld` - `wall2meld` (+ `main` for wall->meld). `csv/Csv` - `csv2wall`, `csv2meld` (needs commons-csv).
 - `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bz2 via commons-compress).
 - Tables are created with their signal list up front (`addTable(name, signals...)`); in the meld
   writer an alias is stored as an extra signal with a transform.
@@ -54,8 +60,10 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 - `"t": ""` is written for untransformed variables and `vmeta` holds an (often empty) entry for
   every signal; the spec says optional keys are omitted.
 - Wall `vmeta` is only written for signals, so alias metadata is lost.
-- `Meld.wall2meld` reads alias data with the transform already applied, then stores it again with
-  the transform string, so aliases are transformed twice on read (and their data duplicated).
+- `WallReader` never applies alias transforms (it looks the transform up under the base signal's
+  name). `Meld.wall2meld` therefore stores each alias's *untransformed* data again as a separate
+  column with the transform, which reads correctly from the meld but duplicates the data. Fixing
+  the reader alone would make `wall2meld` transform twice: J3 fixes both together.
 - Offsets/lengths are `int` (2 GiB limit); `valueToObject` truncates integers with `asInt()`;
   `arrayToObject` switches on the array's own type, so non-nested arrays inside maps fail.
 - `Transforms` parses numbers with a locale-dependent `NumberFormat` and throws on unknown
