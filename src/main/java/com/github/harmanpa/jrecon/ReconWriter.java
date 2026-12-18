@@ -200,6 +200,34 @@ public abstract class ReconWriter extends ReconFile {
         flush();
     }
 
+    /**
+     * Packs {@code key: meta} only if meta is non-empty (optional keys are
+     * omitted, CLARIFICATIONS 2). Returns 1 if written, else 0.
+     */
+    protected int packOptionalMeta(MessageBufferPacker packer, String key, Map<String, Object> meta) throws IOException {
+        if (meta == null || meta.isEmpty()) {
+            return 0;
+        }
+        packer.packString(key);
+        packMeta(packer, meta);
+        return 1;
+    }
+
+    protected static int nonEmpty(Map<?, ?> map) {
+        return map == null || map.isEmpty() ? 0 : 1;
+    }
+
+    /** Variables of a table that have metadata, in order. */
+    protected static List<String> variablesWithMeta(ReconTable table) {
+        List<String> out = new ArrayList<>();
+        for (String v : table.getVariables()) {
+            if (!table.getSignalMeta(v).isEmpty()) {
+                out.add(v);
+            }
+        }
+        return out;
+    }
+
     protected void packMeta(MessageBufferPacker packer, Map<String, Object> meta) throws IOException {
         packer.packMapHeader(meta.size());
         for (Map.Entry<String, Object> entry : meta.entrySet()) {
@@ -225,39 +253,50 @@ public abstract class ReconWriter extends ReconFile {
         VALUECONVERTERS.put(Byte.class, (v) -> ValueFactory.newInteger((Byte) v));
         VALUECONVERTERS.put(BigInteger.class, (v) -> ValueFactory.newInteger((BigInteger) v));
         VALUECONVERTERS.put(String.class, (v) -> ValueFactory.newString((String) v));
-        VALUECONVERTERS.put(Map.class, (v) -> {
-            Map<Object, Object> map = (Map<Object, Object>) v;
-            List<Map.Entry<Value, Value>> entries = new ArrayList<>(map.size());
-            map.entrySet().forEach((entry) -> {
-                try {
-                    entries.add(ValueFactory.newMapEntry(objectToValue(entry.getKey()), objectToValue(entry.getValue())));
-                } catch (IOException ex) {
-                }
-            });
-            return ValueFactory.newMap(entries.toArray(new Map.Entry[0]));
-        });
+        VALUECONVERTERS.put(boolean.class, (v) -> ValueFactory.newBoolean((boolean) v));
+        VALUECONVERTERS.put(Boolean.class, (v) -> ValueFactory.newBoolean((Boolean) v));
     }
 
     protected static Value objectToValue(Object object) throws IOException {
+        if (object == null) {
+            return ValueFactory.newNil();
+        }
         Class<?> objectType = object.getClass();
         if (objectType.isArray()) {
             int n = Array.getLength(object);
             if (n == 0) {
                 return ValueFactory.emptyArray();
             }
-            Function<Object, Value> conv = VALUECONVERTERS.get(objectType.getComponentType());
-            if (conv == null) {
-                conv = VALUECONVERTERS.get(Array.get(object, 0).getClass());
+            Value[] values = new Value[n];
+            if (objectType.getComponentType().isPrimitive()) {
+                Function<Object, Value> conv = VALUECONVERTERS.get(objectType.getComponentType());
                 if (conv == null) {
                     throw new IOException("Unsupported type in serialization: " + objectType.getComponentType());
                 }
-            }
-            Value[] values = new Value[n];
-            for (int i = 0; i < values.length; i++) {
-                values[i] = conv.apply(Array.get(object, i));
+                for (int i = 0; i < values.length; i++) {
+                    values[i] = conv.apply(Array.get(object, i));
+                }
+            } else {
+                // Element by element: nil, mixed types and nested arrays or maps
+                for (int i = 0; i < values.length; i++) {
+                    values[i] = objectToValue(Array.get(object, i));
+                }
             }
             return ValueFactory.newArray(values);
         } else {
+            if (object instanceof Map) {
+                Map<?, ?> map = (Map<?, ?>) object;
+                Value[] kv = new Value[2 * map.size()];
+                int i = 0;
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    kv[i++] = objectToValue(entry.getKey());
+                    kv[i++] = objectToValue(entry.getValue());
+                }
+                return ValueFactory.newMap(kv);
+            }
+            if (object instanceof java.util.Collection) {
+                return objectToValue(((java.util.Collection<?>) object).toArray());
+            }
             Function<Object, Value> conv = VALUECONVERTERS.get(objectType);
             if (conv == null) {
                 throw new IOException("Unsupported type in serialization: " + objectType);
@@ -270,6 +309,7 @@ public abstract class ReconWriter extends ReconFile {
 
         private final String name;
         protected final Set<String> signals;
+        protected final Map<String, Alias> aliases = new LinkedHashMap<>();
         private final Map<String, Object> meta;
         private final Map<String, Map<String, Object>> signalMeta;
 
@@ -284,9 +324,45 @@ public abstract class ReconWriter extends ReconFile {
             if (shouldExist && !signals.contains(signal)) {
                 throw new ReconException("Signal " + signal + " does not exist");
             }
-            if (!shouldExist && signals.contains(signal)) {
-                throw new ReconException("Signal " + signal + " already exists");
+            if (!shouldExist && (signals.contains(signal) || aliases.containsKey(signal))) {
+                throw new ReconException("Variable " + signal + " already exists");
             }
+        }
+
+        protected void checkVariableExistence(String variable) throws ReconException {
+            if (!signals.contains(variable) && !aliases.containsKey(variable)) {
+                throw new ReconException("Variable " + variable + " does not exist");
+            }
+        }
+
+        /**
+         * Declares an alias: a variable whose values are those of signal
+         * {@code of}, read through {@code transform} ("inv", "aff(s,o)", or
+         * "" or null for none). An alias has no data of its own.
+         */
+        @Override
+        public final void addAlias(String alias, String of, String transform) throws ReconException {
+            checkNotFinalized();
+            checkSignalExistence(of, true);
+            checkSignalExistence(alias, false);
+            aliases.put(alias, new Alias(alias, of, transform == null ? "" : transform));
+        }
+
+        @Override
+        public final Alias[] getAliases() {
+            return aliases.values().toArray(new Alias[0]);
+        }
+
+        /** Signals, then aliases. */
+        @Override
+        public final String[] getVariables() {
+            List<String> vars = new ArrayList<>(signals);
+            vars.addAll(aliases.keySet());
+            return vars.toArray(new String[0]);
+        }
+
+        protected final Alias getAlias(String name) {
+            return aliases.get(name);
         }
 
         @Override
@@ -333,9 +409,9 @@ public abstract class ReconWriter extends ReconFile {
         @Override
         public final void addSignalMeta(String signal, String name, Object data) throws ReconException {
             checkNotFinalized();
-            checkSignalExistence(signal, true);
+            checkVariableExistence(signal);
             if (!signalMeta.containsKey(signal)) {
-                signalMeta.put(signal, new HashMap<>());
+                signalMeta.put(signal, new LinkedHashMap<>());
             }
             signalMeta.get(signal).put(name, data);
         }

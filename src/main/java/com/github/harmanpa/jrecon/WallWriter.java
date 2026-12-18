@@ -24,7 +24,6 @@
 package com.github.harmanpa.jrecon;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.exceptions.TransposedException;
 import com.github.harmanpa.jrecon.exceptions.WriteOnlyException;
@@ -32,7 +31,6 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * This class is responsible for writing wall files.
@@ -61,43 +59,48 @@ public class WallWriter extends ReconWriter {
     @Override
     public final void finalizeDefinitions() throws IOException {
         if (!defined) {
-            bufferPacker.packMapHeader(3);
-            // Write file meta
-            bufferPacker.packString("fmeta");
-            packMeta(bufferPacker, getFileMeta());
+            bufferPacker.packMapHeader(2 + nonEmpty(getFileMeta()));
+            packOptionalMeta(bufferPacker, "fmeta", getFileMeta());
             // Write table definitions
             bufferPacker.packString("tabs");
             bufferPacker.packMapHeader(getTables().size());
             for (ReconTable table : getTables().values()) {
+                List<String> withMeta = variablesWithMeta(table);
+                Alias[] aliases = table.getAliases();
                 bufferPacker.packString(table.getName());
-                bufferPacker.packMapHeader(4);
-                bufferPacker.packString("tmeta");
-                packMeta(bufferPacker, table.getTableMeta());
+                bufferPacker.packMapHeader(1 + nonEmpty(table.getTableMeta())
+                        + (aliases.length > 0 ? 1 : 0) + (withMeta.isEmpty() ? 0 : 1));
+                packOptionalMeta(bufferPacker, "tmeta", table.getTableMeta());
                 bufferPacker.packString("sigs");
                 bufferPacker.packArrayHeader(table.getSignals().length);
                 for (String signal : table.getSignals()) {
                     bufferPacker.packString(signal);
                 }
-                bufferPacker.packString("als");
-                bufferPacker.packMapHeader(table.getAliases().length);
-                for (Alias alias : table.getAliases()) {
-                    bufferPacker.packString(alias.getAlias());
-                    bufferPacker.packMapHeader(alias.getTransform().isEmpty() ? 1 : 2);
-                    bufferPacker.packString("s");
-                    bufferPacker.packString(alias.getOf());
-                    if (!alias.getTransform().isEmpty()) {
-                        bufferPacker.packString("t");
-                        bufferPacker.packString(alias.getTransform());
+                if (aliases.length > 0) {
+                    bufferPacker.packString("als");
+                    bufferPacker.packMapHeader(aliases.length);
+                    for (Alias alias : aliases) {
+                        bufferPacker.packString(alias.getAlias());
+                        bufferPacker.packMapHeader(alias.getTransform().isEmpty() ? 1 : 2);
+                        bufferPacker.packString("s");
+                        bufferPacker.packString(alias.getOf());
+                        if (!alias.getTransform().isEmpty()) {
+                            bufferPacker.packString("t");
+                            bufferPacker.packString(alias.getTransform());
+                        }
                     }
                 }
-                bufferPacker.packString("vmeta");
-                bufferPacker.packMapHeader(table.getSignals().length);
-                for (String s : table.getSignals()) {
-                    bufferPacker.packString(s);
-                    packMeta(bufferPacker, table.getSignalMeta(s));
+                if (!withMeta.isEmpty()) {
+                    // Signals and aliases alike
+                    bufferPacker.packString("vmeta");
+                    bufferPacker.packMapHeader(withMeta.size());
+                    for (String v : withMeta) {
+                        bufferPacker.packString(v);
+                        packMeta(bufferPacker, table.getSignalMeta(v));
+                    }
                 }
             }
-            // Write object definitions
+            // Write object definitions (each object maps to its metadata)
             bufferPacker.packString("objs");
             bufferPacker.packMapHeader(getObjects().size());
             for (ReconObject object : getObjects().values()) {
@@ -128,11 +131,8 @@ public class WallWriter extends ReconWriter {
 
     class WallTableWriter extends ReconTableWriter {
 
-        private final Set<Alias> aliases;
-
         public WallTableWriter(String name, Iterable<String> signals) {
             super(name, signals);
-            this.aliases = new LinkedHashSet<>();
         }
 
         @Override
@@ -152,33 +152,6 @@ public class WallWriter extends ReconWriter {
             } catch (IOException ex) {
                 throw new ReconException("Error writing new row", ex);
             }
-        }
-
-        @Override
-        public final void addAlias(final String alias, String of, String transform) throws ReconException {
-            checkNotFinalized();
-            checkSignalExistence(of, true);
-            checkSignalExistence(alias, false);
-            if (aliases.stream().anyMatch(t -> t.getAlias().equals(alias))) {
-                throw new ReconException("Alias already exists");
-            }
-            Alias a = new Alias(alias, of, transform);
-            aliases.add(a);
-        }
-
-        @Override
-        public final Alias[] getAliases() {
-            return aliases.toArray(new Alias[0]);
-        }
-
-        @Override
-        public final String[] getVariables() {
-            List<String> vars = new ArrayList<>();
-            aliases.forEach((alias) -> {
-                vars.add(alias.getAlias());
-            });
-            vars.addAll(signals);
-            return vars.toArray(new String[0]);
         }
 
         @Override

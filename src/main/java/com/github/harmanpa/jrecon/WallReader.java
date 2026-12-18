@@ -90,53 +90,56 @@ public class WallReader extends ReconReader {
         Map<String, Map<String, Object>> signalMeta = new HashMap<>();
         List<String> signals = new ArrayList<>();
         List<Alias> aliases = new ArrayList<>();
-        int mapLength = unpacker.unpackMapHeader();
+        int mapLength = readMapHeader(unpacker);
         for (int i = 0; i < mapLength; i++) {
-            String entryName = unpacker.unpackString();
-            if (null == entryName) {
-                throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
-            } else {
-                switch (entryName) {
-                    case "tmeta":
-                        tableMeta.putAll(visitMetaMap(unpacker));
-                        break;
-                    case "sigs": {
-                        int nSignals = unpacker.unpackArrayHeader();
-                        for (int j = 0; j < nSignals; j++) {
-                            signals.add(unpacker.unpackString());
+            String entryName = readKey(unpacker);
+            if (entryName == null) {
+                continue;
+            }
+            switch (entryName) {
+                case "tmeta":
+                    tableMeta.putAll(visitMetaMap(unpacker));
+                    break;
+                case "sigs":
+                    signals.addAll(readStringArray(unpacker));
+                    break;
+                case "als": {
+                    int nAliases = readMapHeader(unpacker);
+                    for (int j = 0; j < nAliases; j++) {
+                        String alias = readKey(unpacker);
+                        if (alias == null) {
+                            continue;
                         }
-                        break;
-                    }
-                    case "als":
-                        int nAliases = unpacker.unpackMapHeader();
-                        for (int j = 0; j < nAliases; j++) {
-                            String alias = unpacker.unpackString();
-                            String of = "";
-                            String transform = "";
-                            int nData = unpacker.unpackMapHeader();
-                            for (int k = 0; k < nData; k++) {
-                                String aliasData = unpacker.unpackString();
-                                if ("s".equals(aliasData)) {
-                                    of = unpacker.unpackString();
-                                } else if ("t".equals(aliasData)) {
-                                    transform = unpacker.unpackString();
-                                }
+                        String of = "";
+                        String transform = "";
+                        int nData = readMapHeader(unpacker);
+                        for (int k = 0; k < nData; k++) {
+                            String aliasData = readKey(unpacker);
+                            if ("s".equals(aliasData)) {
+                                of = readOptionalString(unpacker);
+                            } else if ("t".equals(aliasData)) {
+                                transform = readOptionalString(unpacker);
+                            } else if (aliasData != null) {
+                                unpacker.skipValue();
                             }
-                            aliases.add(new Alias(alias, of, transform));
                         }
-                        break;
-                    case "vmeta": {
-                        int nSignals = unpacker.unpackMapHeader();
-                        for (int j = 0; j < nSignals; j++) {
-                            String signal = unpacker.unpackString();
-                            Map<String, Object> map = visitMetaMap(unpacker);
-                            signalMeta.put(signal, map);
-                        }
-                        break;
+                        aliases.add(new Alias(alias, of, transform));
                     }
-                    default:
-                        throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
+                    break;
                 }
+                case "vmeta": {
+                    int nSignals = readMapHeader(unpacker);
+                    for (int j = 0; j < nSignals; j++) {
+                        String signal = readKey(unpacker);
+                        if (signal != null) {
+                            signalMeta.put(signal, visitMetaMap(unpacker));
+                        }
+                    }
+                    break;
+                }
+                default:
+                    unpacker.skipValue(); // unknown keys are ignored
+                    break;
             }
         }
         return new WallTableReader(name, signals.toArray(new String[0]), aliases.toArray(new Alias[0]), tableMeta, signalMeta);
@@ -266,27 +269,23 @@ public class WallReader extends ReconReader {
         @Override
         public <T> T[] getSignal(String signal, Class<T> c) throws ReconException {
             int index = getSignalIndex(signal);
-            return getSignal(index, c);
-        }
-
-        protected Object[] getSignal(int index) throws ReconException {
-            return getSignal(index, Object.class);
-        }
-
-        protected <T> T[] getSignal(int index, Class<T> c) throws ReconException {
             if (index < 0) {
-                throw new ReconException("Attempting to load non-existent signal");
+                throw new ReconException("No variable " + signal + " in table " + getName());
             }
-            String signal = getSignalName(index);
+            // The transform belongs to the name asked for: an alias's own, or
+            // none for a signal
+            String transform = getSignalTransform(signal);
             try {
                 List<T> out = new ArrayList<>(readRows().size());
-                String transform = getSignalTransform(signal);
                 for (Row row : readRows()) {
                     if (getName().equals(row.getName())) {
-                        out.add(Transforms.apply(c, (T) row.getColumn(index), transform));
+                        @SuppressWarnings("unchecked")
+                        T value = (T) row.getColumn(index);
+                        out.add(value);
                     }
                 }
-                return out.toArray(Collections.newArray(c, out.size()));
+                // One parse of the transform for the whole column
+                return Transforms.applyArray(c, out.toArray(Collections.newArray(c, out.size())), transform);
             } catch (IOException ex) {
                 throw new ReconException("Failed to read signal " + signal, ex);
             }
@@ -313,13 +312,6 @@ public class WallReader extends ReconReader {
                 }
             }
             return "";
-        }
-
-        private String getSignalName(int index) throws ReconException {
-            if (index > getSignals().length) {
-                throw new ReconException("Attempting to load non-existent signal");
-            }
-            return getSignals()[index];
         }
     }
 

@@ -23,6 +23,9 @@
  */
 package com.github.harmanpa.jrecon;
 
+import java.util.List;
+import java.util.ArrayList;
+import org.msgpack.value.ValueType;
 import com.github.harmanpa.jrecon.utils.Collections;
 import java.util.LinkedHashMap;
 import com.github.harmanpa.jrecon.exceptions.FinalizedException;
@@ -86,7 +89,7 @@ public abstract class ReconReader extends ReconFile implements Serializable {
     protected final void visitHeader(MessageUnpacker unpacker) throws IOException {
         int mapLength = unpacker.unpackMapHeader();
         for (int i = 0; i < mapLength; i++) {
-            String name = unpacker.unpackString();
+            String name = readKey(unpacker);
             if (null != name) switch (name) {
                 case "fmeta":
                     this.meta = visitMetaMap(unpacker);
@@ -98,9 +101,15 @@ public abstract class ReconReader extends ReconFile implements Serializable {
                     this.objects = visitObjectMap(unpacker);
                     break;
                 case "comp":
-                    this.comp = unpacker.unpackBoolean();
+                    // Only true means compressed; absent or nil means false
+                    if (nextIs(unpacker, ValueType.BOOLEAN)) {
+                        this.comp = unpacker.unpackBoolean();
+                    } else {
+                        unpacker.skipValue();
+                    }
                     break;
                 default:
+                    unpacker.skipValue(); // unknown keys are ignored
                     break;
             }
         }
@@ -113,6 +122,82 @@ public abstract class ReconReader extends ReconFile implements Serializable {
         if (this.objects == null) {
             this.objects = Collections.emptyMap();
         }
+    }
+
+    // ---- Tolerant header reading (CLARIFICATIONS 2): an absent key, nil and an
+    // empty map mean the same, and unknown keys are ignored.
+
+    protected static boolean nextIs(MessageUnpacker unpacker, ValueType type) throws IOException {
+        return unpacker.hasNext() && unpacker.getNextFormat().getValueType() == type;
+    }
+
+    /** True (and the nil consumed) if the next value is nil. */
+    protected static boolean skipNil(MessageUnpacker unpacker) throws IOException {
+        if (nextIs(unpacker, ValueType.NIL)) {
+            unpacker.unpackNil();
+            return true;
+        }
+        return false;
+    }
+
+    /** A map key, or null (with the key and its value skipped) if it is not a string. */
+    protected static String readKey(MessageUnpacker unpacker) throws IOException {
+        if (nextIs(unpacker, ValueType.STRING)) {
+            return unpacker.unpackString();
+        }
+        unpacker.skipValue();
+        unpacker.skipValue();
+        return null;
+    }
+
+    /** A string, or "" for nil or any other type. */
+    protected static String readOptionalString(MessageUnpacker unpacker) throws IOException {
+        if (nextIs(unpacker, ValueType.STRING)) {
+            return unpacker.unpackString();
+        }
+        unpacker.skipValue();
+        return "";
+    }
+
+    /** An array of strings; nil reads as empty. */
+    protected static List<String> readStringArray(MessageUnpacker unpacker) throws IOException {
+        List<String> out = new ArrayList<>();
+        if (skipNil(unpacker)) {
+            return out;
+        }
+        int n = unpacker.unpackArrayHeader();
+        for (int i = 0; i < n; i++) {
+            out.add(readOptionalString(unpacker));
+        }
+        return out;
+    }
+
+    /**
+     * The header size of the next map, 0 for nil (or anything that is not a
+     * map, which is skipped).
+     */
+    protected static int readMapHeader(MessageUnpacker unpacker) throws IOException {
+        if (nextIs(unpacker, ValueType.MAP)) {
+            return unpacker.unpackMapHeader();
+        }
+        unpacker.skipValue();
+        return 0;
+    }
+
+    /**
+     * An offset or length; -1 if it is not an integer (an unwritten
+     * placeholder: missing data, CLARIFICATIONS 6.4).
+     */
+    protected static int readOffset(MessageUnpacker unpacker) throws IOException {
+        if (nextIs(unpacker, ValueType.INTEGER)) {
+            long value = unpacker.unpackLong();
+            if (value < 0 || value > Integer.MAX_VALUE) {
+                throw new IOException("Offsets of 2 GiB or more are not supported yet: " + value);
+            }
+            return (int) value;
+        }
+        unpacker.skipValue();
+        return -1;
     }
 
     protected final Object readObject(MessageUnpacker unpacker) throws IOException {
@@ -192,10 +277,13 @@ public abstract class ReconReader extends ReconFile implements Serializable {
     }
 
     protected final Map<String, Object> visitMetaMap(MessageUnpacker unpacker) throws IOException {
-        int mapLength = unpacker.unpackMapHeader();
+        int mapLength = readMapHeader(unpacker);
         LinkedHashMap<String, Object> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
-            String name = unpacker.unpackString();
+            String name = readKey(unpacker);
+            if (name == null) {
+                continue;
+            }
             Object value = readObject(unpacker);
             builder.put(name, value);
         }
@@ -203,10 +291,13 @@ public abstract class ReconReader extends ReconFile implements Serializable {
     }
 
     protected final Map<String, ReconTable> visitTableMap(MessageUnpacker unpacker) throws IOException {
-        int mapLength = unpacker.unpackMapHeader();
+        int mapLength = readMapHeader(unpacker);
         LinkedHashMap<String, ReconTable> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
-            String name = unpacker.unpackString();
+            String name = readKey(unpacker);
+            if (name == null) {
+                continue;
+            }
             ReconTable table = visitTable(name, unpacker);
             builder.put(name, table);
         }
@@ -216,10 +307,13 @@ public abstract class ReconReader extends ReconFile implements Serializable {
     protected abstract ReconTable visitTable(String name, MessageUnpacker unpacker) throws IOException;
 
     protected final Map<String, ReconObject> visitObjectMap(MessageUnpacker unpacker) throws IOException {
-        int mapLength = unpacker.unpackMapHeader();
+        int mapLength = readMapHeader(unpacker);
         LinkedHashMap<String, ReconObject> builder = new LinkedHashMap<>();
         for (int i = 0; i < mapLength; i++) {
-            String name = unpacker.unpackString();
+            String name = readKey(unpacker);
+            if (name == null) {
+                continue;
+            }
             ReconObject object = visitObject(name, unpacker);
             builder.put(name, object);
         }

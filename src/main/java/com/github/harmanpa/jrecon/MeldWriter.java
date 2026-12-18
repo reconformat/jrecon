@@ -23,6 +23,7 @@
  */
 package com.github.harmanpa.jrecon;
 
+import java.util.List;
 import com.github.harmanpa.jrecon.utils.Collections;
 import com.github.harmanpa.jrecon.exceptions.FinalizedException;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
@@ -83,43 +84,54 @@ public class MeldWriter extends ReconWriter {
             return;
         }
         int lengthDifference = 0;
-        bufferPacker.packMapHeader(3);
-        // Write file meta
-        bufferPacker.packString("fmeta");
-        packMeta(bufferPacker, getFileMeta());
+        bufferPacker.packMapHeader(3 + nonEmpty(getFileMeta()));
+        packOptionalMeta(bufferPacker, "fmeta", getFileMeta());
+        // Absent comp means false, but readers that predate CLARIFICATIONS
+        // (pyrecon 0.3) require it.
+        bufferPacker.packString("comp");
+        bufferPacker.packBoolean(comp);
         // Write table definitions
         bufferPacker.packString("tabs");
         Collection<ReconTable> tables = getTables().values();
         bufferPacker.packMapHeader(tables.size());
         for (ReconTable table : tables) {
+            MeldTableWriter tableWriter = (MeldTableWriter) table;
+            String[] variables = table.getVariables();
+            List<String> withMeta = variablesWithMeta(table);
             bufferPacker.packString(table.getName());
-            bufferPacker.packMapHeader(4);
-            bufferPacker.packString("tmeta");
-            packMeta(bufferPacker, table.getTableMeta());
+            bufferPacker.packMapHeader(2 + nonEmpty(table.getTableMeta()) + (withMeta.isEmpty() ? 0 : 1));
+            packOptionalMeta(bufferPacker, "tmeta", table.getTableMeta());
+            // Every variable, aliases included
             bufferPacker.packString("vars");
-            bufferPacker.packArrayHeader(table.getSignals().length);
-            for (String signal : table.getSignals()) {
-                bufferPacker.packString(signal);
+            bufferPacker.packArrayHeader(variables.length);
+            for (String variable : variables) {
+                bufferPacker.packString(variable);
             }
             bufferPacker.packString("toff");
-            bufferPacker.packMapHeader(table.getSignals().length);
-            for (String signal : table.getSignals()) {
-                OffsetLength ol = ((MeldTableWriter) table).getSignalOffsetLength(signal);
-                String transform = ((MeldTableWriter) table).getSignalTransform(signal);
-                bufferPacker.packString(signal);
-                bufferPacker.packMapHeader(3);
+            bufferPacker.packMapHeader(variables.length);
+            for (String variable : variables) {
+                // An alias shares its signal's block and adds a transform
+                Alias alias = tableWriter.getAlias(variable);
+                OffsetLength ol = tableWriter.getSignalOffsetLength(alias == null ? variable : alias.getOf());
+                String transform = alias == null ? "" : alias.getTransform();
+                bufferPacker.packString(variable);
+                bufferPacker.packMapHeader(transform.isEmpty() ? 2 : 3);
                 bufferPacker.packString("i");
-                lengthDifference += writeIntegerByteDifference(bufferPacker, ol.getOffset());
+                lengthDifference += writeOffset(bufferPacker, ol, ol.getOffset());
                 bufferPacker.packString("l");
-                lengthDifference += writeIntegerByteDifference(bufferPacker, ol.getLength());
-                bufferPacker.packString("t");
-                bufferPacker.packString(transform);
+                lengthDifference += writeOffset(bufferPacker, ol, ol.getLength());
+                if (!transform.isEmpty()) {
+                    bufferPacker.packString("t");
+                    bufferPacker.packString(transform);
+                }
             }
-            bufferPacker.packString("vmeta");
-            bufferPacker.packMapHeader(table.getSignals().length);
-            for (String s : table.getSignals()) {
-                bufferPacker.packString(s);
-                packMeta(bufferPacker, table.getSignalMeta(s));
+            if (!withMeta.isEmpty()) {
+                bufferPacker.packString("vmeta");
+                bufferPacker.packMapHeader(withMeta.size());
+                for (String v : withMeta) {
+                    bufferPacker.packString(v);
+                    packMeta(bufferPacker, table.getSignalMeta(v));
+                }
             }
         }
         // Write object definitions
@@ -129,13 +141,12 @@ public class MeldWriter extends ReconWriter {
         for (ReconObject object : objects) {
             OffsetLength ol = ((MeldObjectWriter) object).getOffsetLength();
             bufferPacker.packString(object.getName());
-            bufferPacker.packMapHeader(3);
-            bufferPacker.packString("ometa");
-            packMeta(bufferPacker, object.getObjectMeta());
+            bufferPacker.packMapHeader(2 + nonEmpty(object.getObjectMeta()));
+            packOptionalMeta(bufferPacker, "ometa", object.getObjectMeta());
             bufferPacker.packString("i");
-            lengthDifference += writeIntegerByteDifference(bufferPacker, ol.getOffset());
+            lengthDifference += writeOffset(bufferPacker, ol, ol.getOffset());
             bufferPacker.packString("l");
-            lengthDifference += writeIntegerByteDifference(bufferPacker, ol.getLength());
+            lengthDifference += writeOffset(bufferPacker, ol, ol.getLength());
         }
         int variableHeaderSize = bufferPacker.toByteArray().length;
         if (defined) {
@@ -217,11 +228,25 @@ public class MeldWriter extends ReconWriter {
         raf = null;
     }
 
-    private int writeIntegerByteDifference(MessageBufferPacker packer, int value) throws IOException {
-        int start = (int)bufferPacker.getTotalWrittenBytes();
-        packer.packInt(value);
-        int diff = 5 - ((int)bufferPacker.getTotalWrittenBytes() - start);
-        return diff;
+    /**
+     * Placeholder for an offset or length not yet known: a 4-character
+     * string packs to 5 bytes, the size of any integer below 2^32, and reads
+     * as missing data rather than as an offset (CLARIFICATIONS 6.1, 6.4).
+     */
+    private static final String PLACEHOLDER = "\0\0\0\0";
+
+    /**
+     * Packs an offset or length (the placeholder while the block is unwritten)
+     * and returns how many of its 5 reserved bytes it left unused.
+     */
+    private int writeOffset(MessageBufferPacker packer, OffsetLength ol, int value) throws IOException {
+        long start = packer.getTotalWrittenBytes();
+        if (ol.getOffset() == 0 && ol.getLength() == 0) {
+            packer.packString(PLACEHOLDER);
+        } else {
+            packer.packInt(value);
+        }
+        return 5 - (int) (packer.getTotalWrittenBytes() - start);
     }
 
     private int offset() throws IOException {
@@ -235,12 +260,10 @@ public class MeldWriter extends ReconWriter {
     class MeldTableWriter extends ReconTableWriter {
 
         private final Map<String, OffsetLength> offsetLengths;
-        private final Map<String, String> transforms;
 
         public MeldTableWriter(String name, Iterable<String> signals) {
             super(name, signals);
             this.offsetLengths = new HashMap<>();
-            this.transforms = new HashMap<>();
         }
 
         @Override
@@ -249,17 +272,12 @@ public class MeldWriter extends ReconWriter {
         }
 
         @Override
-        public final void addAlias(final String alias, String of, String transform) throws ReconException {
-            checkNotFinalized();
-            checkSignalExistence(of, true);
-            checkSignalExistence(alias, false);
-            addSignal(alias);
-            transforms.put(alias, transform);
-        }
-
-        @Override
         public void setSignal(String signal, Object... data) throws ReconException {
             checkFinalized();
+            if (getAlias(signal) != null) {
+                throw new ReconException(signal + " is an alias: write its signal, " + getAlias(signal).getOf());
+            }
+            checkSignalExistence(signal, true);
             if (offsetLengths.containsKey(signal) && offsetLengths.get(signal).getLength() == 0 && offsetLengths.get(signal).getOffset() == 0) {
                 throw new FinalizedException("Signal already written");
             }
@@ -279,16 +297,6 @@ public class MeldWriter extends ReconWriter {
             }
         }
 
-        @Override
-        public Alias[] getAliases() {
-            return new Alias[0];
-        }
-
-        @Override
-        public String[] getVariables() {
-            return signals.toArray(new String[0]);
-        }
-
         protected OffsetLength getSignalOffsetLength(String signal) {
             if (offsetLengths.containsKey(signal)) {
                 return offsetLengths.get(signal);
@@ -296,12 +304,6 @@ public class MeldWriter extends ReconWriter {
             return new OffsetLength(0, 0);
         }
 
-        protected String getSignalTransform(String signal) {
-            if (transforms.containsKey(signal)) {
-                return transforms.get(signal);
-            }
-            return "";
-        }
     }
 
     class MeldObjectWriter extends ReconObjectWriter {

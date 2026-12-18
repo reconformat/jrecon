@@ -76,7 +76,7 @@ public class Meld {
             for (Map.Entry<String, Object> entry : table.getTableMeta().entrySet()) {
                 newTable.addMeta(entry.getKey(), entry.getValue());
             }
-            for (String signal : table.getSignals()) {
+            for (String signal : table.getVariables()) {
                 for (Map.Entry<String, Object> entry : table.getSignalMeta(signal).entrySet()) {
                     newTable.addSignalMeta(signal, entry.getKey(), entry.getValue());
                 }
@@ -97,7 +97,9 @@ public class Meld {
         // Iterate over rows, building table data
         for (ReconTable table : reader.getTables().values()) {
             ReconTable writerTable = writer.getTables().get(table.getName());
-            for (String signal : table.getVariables()) {
+            // Aliases have no data of their own: the meld header points them
+            // at their signal's block
+            for (String signal : table.getSignals()) {
                 writerTable.setSignal(signal, table.getSignal(signal));
                 writer.flush();
             }

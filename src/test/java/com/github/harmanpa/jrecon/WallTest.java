@@ -26,7 +26,6 @@ package com.github.harmanpa.jrecon;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Map;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -52,13 +51,10 @@ public class WallTest {
 
     /**
      * 99elbairav is aff(-1,99) of variable99 (100.0 in every row), so it reads
-     * as -1.0, as pyrecon and jrecon's MeldReader give. WallReader looks the
-     * transform up under the base signal's name, finds none, and returns
-     * 100.0. Fixing it alone would make Meld.wallToMeld transform twice, so it
-     * is fixed with the wall2meld rework (J3).
+     * as -1.0, as pyrecon gives. WallReader used to look the transform up
+     * under the base signal's name and return 100.0.
      */
     @Test
-    @Disabled("J3: WallReader ignores alias transforms")
     public void appliesAliasTransforms() throws Exception {
         WallReader reader = new WallReader(TEST_WALL);
         ReconTable table = reader.getTables().get("myTable");
