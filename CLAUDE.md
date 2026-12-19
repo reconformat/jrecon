@@ -12,18 +12,20 @@ Sibling implementations: `../pyrecon` (reference), `../crecon` (C).
 
 ```
 ./mvnw -B verify                              # build + tests (Maven 3.9.16 via the wrapper)
-./mvnw -B verify -DexcludedGroups=network     # without the test that reads from GitHub
 ./mvnw -B test -Dtest=WallTest                # one test class
 ./mvnw -B test -Dtest=WallTest#readsCreconWall  # one test
 ```
+
+Tests need no network: HTTP is tested against an in-process server.
 
 - Java 17+ (`maven.compiler.release` 17); CI (`.github/workflows/ci.yml`) builds on JDK 17, 21
   and 25 (Linux) and 21 (Windows).
 - Tests are JUnit Jupiter (JUnit 6 BOM). The enforcer bans `junit:junit` and the vintage engine:
   a JUnit 4 test would compile and then silently not run. It also requires pinned plugin versions
   (`pluginManagement`), Java 17 and Maven 3.9.
-- Tests assert values (the original ones only printed). `MeldRemoteReadTest` is tagged `network`
-  (reads `fullRobot.mld` from raw.githubusercontent.com). `ConformanceTest` checks the raw header
+- Tests assert values (the original ones only printed). `FixturesTest` runs every recon-spec
+  conformance fixture (below) through `Dump` and compares as `tools/compare.py` does (`Json` is a
+  small test-only parser and that comparison, so no JSON library). `ConformanceTest` checks the raw header
   msgpack jrecon writes against CLARIFICATIONS.md and reads a hand-built header full of nils and
   unknown keys. `CorrectnessTest` covers value decoding, transforms, meld objects, float 32, large
   melds (offsets beyond 4 GiB via a virtual `RandomAccessResource`) and truncated walls.
@@ -70,6 +72,9 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   packs directly, float 32 with `single`). Both are default methods on `ReconTable`.
 - No `module-info.java`: msgpack-core 0.9.12 declares no module name, so the jar carries
   `Automatic-Module-Name: com.github.harmanpa.jrecon` instead.
+- `Dump` - canonical JSON of a wall or meld (recon-spec fixtures/README.md); `Dump.open(path)`
+  picks the reader from the identifier. `main` makes jrecon a `tools/check.py` reader:
+  `python ../recon-spec/tools/check.py java -cp CLASSPATH com.github.harmanpa.jrecon.Dump`.
 - `Meld` - `wall2meld` (+ `main` for wall->meld). `csv/Csv` - `csv2wall`, `csv2meld` (needs commons-csv).
 - `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bz2 via commons-compress).
 - Tables are created with their signal list up front (`addTable(name, signals...)`). Aliases
@@ -107,8 +112,12 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 
 ## Fixtures
 
-`src/test/resources/samples/`: `fullRobot.mld` (written by pyrecon), `test.wll` (written by crecon,
-100 000 rows), `broken_test.wll` (its first entry's length is 0, so no rows can be read and it reads as truncated). These are
-cross-implementation fixtures.
+`src/test/resources/fixtures/` is a verbatim copy of recon-spec's `fixtures/` (from recon-spec a37d51b;
+refresh it with `cp -r ../recon-spec/fixtures/. src/test/resources/fixtures/` when recon-spec
+changes). Its `legacy-pyrecon-py2-meld/fullRobot.mld` (written by pyrecon) is also the meld the
+other tests read.
+
+`src/test/resources/samples/`: `test.wll` (written by crecon, 100 000 rows) and `broken_test.wll`
+(its first entry's length is 0, so no rows can be read and it reads as truncated).
 
 The work plan for modernising all implementations is in `../PLAN.md`.

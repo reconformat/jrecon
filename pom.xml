@@ -177,7 +177,6 @@
                             <excludes>
                                 <exclude>**/CSVTest.java</exclude>
                             </excludes>
-                            <excludedGroups>network</excludedGroups>
                             <reportNameSuffix>without-commons-csv</reportNameSuffix>
                         </configuration>
                     </execution>

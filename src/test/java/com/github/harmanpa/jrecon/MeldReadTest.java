@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class MeldReadTest {
 
-    static final File FULL_ROBOT = new File("src/test/resources/samples/fullRobot.mld");
+    static final File FULL_ROBOT = new File("src/test/resources/fixtures/legacy-pyrecon-py2-meld/fullRobot.mld");
 
     @Test
     public void readsEveryVariable() throws Exception {
