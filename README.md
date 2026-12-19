@@ -16,12 +16,22 @@ Requires Java 17 or later. The Maven Wrapper fetches Maven itself:
 
 ```
 ./mvnw verify                             # build and test
-./mvnw verify -DexcludedGroups=network    # skip the test that reads a file from GitHub
 ```
 
 jrecon depends on `msgpack-core` and `commons-compress`. CSV conversion
 (`com.github.harmanpa.jrecon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
 optional dependency: add it to your own build to use that class.
+
+The tests include every conformance fixture from
+[recon-spec](https://github.com/reconformat/recon-spec). `com.github.harmanpa.jrecon.Dump FILE`
+prints a file as the fixtures' canonical JSON, so recon-spec's checker can also run jrecon directly:
+
+```
+./mvnw -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+python ../recon-spec/tools/check.py java -cp "target/classes:$(cat target/cp.txt)" com.github.harmanpa.jrecon.Dump
+```
+
+(On Windows, separate the classpath with `;`.)
 
 ## Usage
 

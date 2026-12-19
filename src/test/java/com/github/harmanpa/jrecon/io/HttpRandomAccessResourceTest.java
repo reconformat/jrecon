@@ -62,7 +62,7 @@ public class HttpRandomAccessResourceTest {
 
     @BeforeEach
     void start() throws IOException {
-        data = Files.readAllBytes(Path.of("src/test/resources/samples/fullRobot.mld"));
+        data = Files.readAllBytes(Path.of("src/test/resources/fixtures/legacy-pyrecon-py2-meld/fullRobot.mld"));
         honourRange = true;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/robot.mld", exchange -> {
@@ -156,7 +156,7 @@ public class HttpRandomAccessResourceTest {
     @Test
     public void readsAMeld() throws Exception {
         MeldReader remote = new MeldReader(new HttpRandomAccessResource(uri("/robot.mld")));
-        MeldReader local = new MeldReader(Path.of("src/test/resources/samples/fullRobot.mld").toFile());
+        MeldReader local = new MeldReader(Path.of("src/test/resources/fixtures/legacy-pyrecon-py2-meld/fullRobot.mld").toFile());
         ReconTable table = remote.getTables().get("T2");
         for (String signal : Arrays.copyOf(table.getSignals(), 10)) {
             assertArrayEquals(local.getTables().get("T2").getSignal(signal), table.getSignal(signal), signal);
