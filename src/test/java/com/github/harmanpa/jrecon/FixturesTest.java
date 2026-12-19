@@ -1,5 +1,6 @@
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.exceptions.ReconException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +45,9 @@ public class FixturesTest {
                     Dump.dump(reader, new StringBuilder());
                 }
             });
+            if (Boolean.TRUE.equals(f.get("data_only"))) {
+                checkDataOnly(file);
+            }
             return;
         }
         StringBuilder out = new StringBuilder();
@@ -68,6 +72,29 @@ public class FixturesTest {
         assertTrue(problems.isEmpty(), String.join("\n", problems));
         if (f.containsKey("truncated")) {
             assertEquals(f.get("truncated"), truncated, "truncated");
+        }
+    }
+
+    /** data_only: the header opens, every variable's and object's data is refused. */
+    private static void checkDataOnly(Path file) throws Exception {
+        try (ReconReader reader = Dump.open(file)) {
+            assertNotNull(reader.getFileMeta());
+            int refused = 0;
+            for (ReconTable table : reader.getTables().values()) {
+                assertNotNull(table.getTableMeta());
+                for (String v : table.getVariables()) {
+                    assertNotNull(table.getSignalMeta(v));
+                    assertThrows(ReconException.class, () -> table.getSignal(v));
+                    assertThrows(ReconException.class, () -> table.getDoubles(v));
+                    refused++;
+                }
+            }
+            for (ReconObject object : reader.getObjects().values()) {
+                assertNotNull(object.getObjectMeta());
+                assertThrows(ReconException.class, object::getFields);
+                refused++;
+            }
+            assertTrue(refused > 0, "the fixture has data to refuse");
         }
     }
 

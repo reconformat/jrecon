@@ -29,8 +29,10 @@ Tests need no network: HTTP is tested against an in-process server.
   msgpack jrecon writes against CLARIFICATIONS.md and reads a hand-built header full of nils and
   unknown keys. `CorrectnessTest` covers value decoding, transforms, meld objects, float 32, large
   melds (offsets beyond 4 GiB via a virtual `RandomAccessResource`) and truncated walls.
-- Dependencies: `msgpack-core` and `commons-compress` (bz2; it brings commons-codec, -io and
-  -lang3). `commons-csv` is `optional`, used only by `csv/Csv`; a second Surefire execution
+  `CodecTest` covers gzip, bzip2, the shuffle filter and refusing unknown codecs and filters.
+- Dependencies: `msgpack-core` and `commons-compress` (bzip2; it brings commons-codec, -io and
+  -lang3; gzip is `java.util.zip`). It stays a required dependency: every compressed meld jrecon
+  wrote before gzip is bzip2. `commons-csv` is `optional`, used only by `csv/Csv`; a second Surefire execution
   (`without-commons-csv`) runs the other tests with it off the classpath, so nothing else may
   reference it. No Guava (helpers in `utils/Collections`: insertion-ordered, null-tolerant
   unmodifiable maps) and no Apache HttpClient.
@@ -52,7 +54,8 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   `Object[]`). `release(table)` frees them; `wall2meld` releases each table after writing it.
   Sources: `File`, `Path`, `URI` (http(s) or file), `InputStream` (read whole into memory) or any
   `RandomAccessResource`.
-- `MeldWriter` / `MeldReader` - meld format. `MeldWriter(file, compressed, single, large)` writes
+- `MeldWriter` / `MeldReader` - meld format. `MeldWriter(file, codec, single, large)` (`Codec`
+  NONE/GZIP/BZIP2; the old `boolean compressed` constructors map true to GZIP) writes
   the header once with 5 bytes reserved per offset (9 with `large`; `writeOffset`) and rewrites it
   in place via `RandomAccessFile` as columns are written. Without `large`, a block that would start
   at or be 4 GiB or more is refused before it is written (`checkSize`). `single` stores
@@ -76,7 +79,8 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   picks the reader from the identifier. `main` makes jrecon a `tools/check.py` reader:
   `python ../recon-spec/tools/check.py java -cp CLASSPATH com.github.harmanpa.jrecon.Dump`.
 - `Meld` - `wall2meld` (+ `main` for wall->meld). `csv/Csv` - `csv2wall`, `csv2meld` (needs commons-csv).
-- `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bz2 via commons-compress).
+- `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bzip2 via commons-compress, gzip,
+  and the 7.7 `shuffle`/`unshuffle` filter).
 - Tables are created with their signal list up front (`addTable(name, signals...)`). Aliases
   (`addAlias`) live in `ReconTableWriter` for both formats and have no data of their own: a meld
   alias's `toff` entry repeats its signal's `i`/`l` and adds `t`, and `setSignal` on an alias is
@@ -93,7 +97,15 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   offset below 4 GiB), so a column or object never written reads as missing data (6.4) rather than
   pointing at offset 0.
 - Readers (`ReconReader.readKey`/`readMapHeader`/`readOffset`/...) treat absent, nil and `{}`
-  alike, skip unknown keys and non-string keys, and read `comp` as false unless it is `true`.
+  alike, skip unknown keys and non-string keys. `comp` (section 7): nil/false/absent uncompressed,
+  `true` bzip2, `"gzip"` gzip; any other value is an unknown codec (`getCodec()` null): the header
+  reads, data reads throw (`ReconReader.dataCodec`). A toff entry's `f` is read per variable:
+  `shuffle` is undone after decompression, any other filter (or a filter without a string `comp`)
+  makes that variable's data unreadable.
+- With gzip, `MeldWriter` shuffles columns of only floats (`setDoubles`, or `setSignal` of only
+  `Double`/`Float`) unless `setShuffle(false)`; never with bzip2. The header reserves 10 bytes
+  (`"f": "shuffle"`) in every toff entry while a column may still be shuffled, so the header size
+  never changes when it is rewritten; an alias carries its signal's `f`.
 - Cross-check: files written by jrecon read identically with `recon dump` (pyrecon) and
   `../recon-spec/tools/reference_reader.py`.
 
@@ -112,7 +124,7 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
 
 ## Fixtures
 
-`src/test/resources/fixtures/` is a verbatim copy of recon-spec's `fixtures/` (from recon-spec a37d51b;
+`src/test/resources/fixtures/` is a verbatim copy of recon-spec's `fixtures/` (from recon-spec 7e7793b, 23 fixtures;
 refresh it with `cp -r ../recon-spec/fixtures/. src/test/resources/fixtures/` when recon-spec
 changes). Its `legacy-pyrecon-py2-meld/fullRobot.mld` (written by pyrecon) is also the meld the
 other tests read.
