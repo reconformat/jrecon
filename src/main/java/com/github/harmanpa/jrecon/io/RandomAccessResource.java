@@ -58,4 +58,13 @@ public interface RandomAccessResource extends Serializable, Closeable {
      * @throws IOException
      */
     public void write(long location, byte[] bytes) throws IOException;
+
+    /**
+     * The resource's size in bytes, or -1 if not known (yet).
+     *
+     * @throws IOException
+     */
+    public default long size() throws IOException {
+        return -1;
+    }
 }

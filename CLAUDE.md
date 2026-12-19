@@ -43,17 +43,33 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   `objectToValue` maps Java types (numbers incl. `BigInteger`, booleans, String, `byte[]` as
   binary, any `Map`/`Collection`, arrays, nil) to msgpack values.
   Readers parse the header lazily on first access (`readHeader`).
-- `WallWriter` / `WallReader` - wall format. `WallReader` reads the whole entry stream into memory
-  (`List<Row>`) on first data access.
+- `WallWriter` / `WallReader` - wall format. `WallReader` keeps no entries: on first data access it
+  scans the file once (1 MiB `Window`s over the resource) and indexes each table's and object's
+  entry offsets (`Entries`); the first read of one of a table's variables decodes all of that
+  table's columns in one pass into `Column`s (`double[]`/`long[]` while the values allow, else
+  `Object[]`). `release(table)` frees them; `wall2meld` releases each table after writing it.
+  Sources: `File`, `Path`, `URI` (http(s) or file), `InputStream` (read whole into memory) or any
+  `RandomAccessResource`.
 - `MeldWriter` / `MeldReader` - meld format. `MeldWriter(file, compressed, single, large)` writes
   the header once with 5 bytes reserved per offset (9 with `large`; `writeOffset`) and rewrites it
   in place via `RandomAccessFile` as columns are written. Without `large`, a block that would start
   at or be 4 GiB or more is refused before it is written (`checkSize`). `single` stores
   floating-point column data as float 32; the header keeps float 64. Each column is written once;
-  objects are written at the first `flush()` after `finalizeDefinitions()`. `MeldReader` reads through a `RandomAccessResource`
-  (`io/FileRandomAccessResource`, `io/HttpRandomAccessResource`: JDK `java.net.http`, one shared
-  client or one passed in, Range requests, redirects followed, a 200 (Range ignored) handled).
-  `io/HttpRandomAccessResourceTest` uses an in-process `com.sun.net.httpserver` server.
+  objects are written at the first `flush()` after `finalizeDefinitions()`. `MeldReader` reads
+  through a `RandomAccessResource` (`File`/`Path`/`URI` constructors).
+- `io/` resources: `ChannelRandomAccessResource` (a `Path` opened read-only, or any
+  `SeekableByteChannel`; positional reads on a `FileChannel`), `ByteArrayRandomAccessResource`,
+  `FileRandomAccessResource` (legacy `RandomAccessFile`, opens read-write when it can: readers no
+  longer use it), `HttpRandomAccessResource` (JDK `java.net.http`, one shared client or one passed
+  in; the first read near the start prefetches 64 KiB and keeps them, so a meld header is usually
+  one request; a 200 (Range ignored) keeps the whole body; 416 reads as end of file).
+  `size()` is -1 where unknown. `io/HttpRandomAccessResourceTest` uses an in-process
+  `com.sun.net.httpserver` server and counts requests.
+- Primitive paths: `ReconTable.getDoubles(variable)` (integers converted, nil → NaN, other
+  values refused; the meld and wall readers decode without boxing) and `setDoubles` (meld writer
+  packs directly, float 32 with `single`). Both are default methods on `ReconTable`.
+- No `module-info.java`: msgpack-core 0.9.12 declares no module name, so the jar carries
+  `Automatic-Module-Name: com.github.harmanpa.jrecon` instead.
 - `Meld` - `wall2meld` (+ `main` for wall->meld). `csv/Csv` - `csv2wall`, `csv2meld` (needs commons-csv).
 - `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bz2 via commons-compress).
 - Tables are created with their signal list up front (`addTable(name, signals...)`). Aliases
@@ -87,7 +103,7 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   untransformed; `addAlias` refuses one.
 - `WallReader` stops after the last complete entry when the file ends in an incomplete or
   undecodable one, logs a warning and sets `isTruncated()` (section 9). Short reads are looped
-  (`readNBytes`, `FileRandomAccessResource.read`).
+  (resources return short counts only at end of file).
 
 ## Fixtures
 

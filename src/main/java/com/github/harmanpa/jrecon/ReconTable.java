@@ -61,5 +61,28 @@ public interface ReconTable extends Serializable {
     
     public Object[] getSignal(String signal) throws ReconException;
     
-    public <T> T[] getSignal(String signal, Class<T> c) throws ReconException;    
+    public <T> T[] getSignal(String signal, Class<T> c) throws ReconException;
+
+    /**
+     * A variable's values as doubles, transformed if it is an alias. Integers
+     * are converted and nil is NaN; any other value (a boolean, a string) is
+     * refused. Readers decode numeric columns without boxing.
+     *
+     * @throws ReconException if a value is not a number
+     */
+    public default double[] getDoubles(String signal) throws ReconException {
+        return com.github.harmanpa.jrecon.utils.Collections.toDoubles(getSignal(signal), signal);
+    }
+
+    /**
+     * Writes a column of doubles (meld writers; a meld writer created with
+     * {@code single} stores them as float 32).
+     */
+    public default void setDoubles(String signal, double[] values) throws ReconException {
+        Object[] boxed = new Object[values.length];
+        for (int i = 0; i < values.length; i++) {
+            boxed[i] = values[i];
+        }
+        setSignal(signal, boxed);
+    }    
 }

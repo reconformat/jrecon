@@ -112,4 +112,25 @@ public final class Collections {
         }
         throw new ReconException("Cannot read " + value + " (" + value.getClass().getSimpleName() + ") as " + c.getSimpleName());
     }
+
+    /**
+     * Numbers as doubles; nil is NaN.
+     *
+     * @throws ReconException for a value that is not a number (booleans
+     * included)
+     */
+    public static double[] toDoubles(Object[] values, String what) throws ReconException {
+        double[] out = new double[values.length];
+        for (int i = 0; i < values.length; i++) {
+            Object v = values[i];
+            if (v == null) {
+                out[i] = Double.NaN;
+            } else if (v instanceof Number) {
+                out[i] = ((Number) v).doubleValue();
+            } else {
+                throw new ReconException(what + " holds " + v + " (" + v.getClass().getSimpleName() + "), which is not a number");
+            }
+        }
+        return out;
+    }
 }
