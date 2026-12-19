@@ -89,60 +89,68 @@ public class MeldReader extends ReconReader {
         List<String> signals = new ArrayList<>();
         Map<String, OffsetLength> offsets = new HashMap<>();
         Map<String, String> transforms = new HashMap<>();
-        int mapLength = unpacker.unpackMapHeader();
+        int mapLength = readMapHeader(unpacker);
         for (int i = 0; i < mapLength; i++) {
-            String entryName = unpacker.unpackString();
-            if (null == entryName) {
-                throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
-            } else switch (entryName) {
+            String entryName = readKey(unpacker);
+            if (entryName == null) {
+                continue;
+            }
+            switch (entryName) {
                 case "tmeta":
                     tableMeta.putAll(visitMetaMap(unpacker));
                     break;
                 case "vars":
-                    {
-                        int nSignals = unpacker.unpackArrayHeader();
-                        for (int j = 0; j < nSignals; j++) {
-                            signals.add(unpacker.unpackString());
-                        }       break;
-                    }
-                case "toff":
-                    int nVariables = unpacker.unpackMapHeader();
+                    signals.addAll(readStringArray(unpacker));
+                    break;
+                case "toff": {
+                    int nVariables = readMapHeader(unpacker);
                     for (int j = 0; j < nVariables; j++) {
-                        String variable = unpacker.unpackString();
-                        int index = 0;
-                        int length = 0;
+                        String variable = readKey(unpacker);
+                        if (variable == null) {
+                            continue;
+                        }
+                        int index = -1;
+                        int length = -1;
                         String transform = "";
-                        int nData = unpacker.unpackMapHeader();
+                        int nData = readMapHeader(unpacker);
                         for (int k = 0; k < nData; k++) {
-                            String variableData = unpacker.unpackString();
-                            if (null != variableData) switch (variableData) {
+                            String variableData = readKey(unpacker);
+                            if (variableData == null) {
+                                continue;
+                            }
+                            switch (variableData) {
                                 case "i":
-                                    index = unpacker.unpackInt();
+                                    index = readOffset(unpacker);
                                     break;
                                 case "l":
-                                    length = unpacker.unpackInt();
+                                    length = readOffset(unpacker);
                                     break;
                                 case "t":
-                                    transform = unpacker.unpackString();
+                                    transform = readOptionalString(unpacker);
                                     break;
                                 default:
+                                    unpacker.skipValue();
                                     break;
                             }
                         }
                         offsets.put(variable, new OffsetLength(index, length));
                         transforms.put(variable, transform);
-                    }   break;
-                case "vmeta":
-                    {
-                        int nSignals = unpacker.unpackMapHeader();
-                        for (int j = 0; j < nSignals; j++) {
-                            String signal = unpacker.unpackString();
-                            Map<String, Object> map = visitMetaMap(unpacker);
-                            signalMeta.put(signal, map);
-                        }       break;
                     }
+                    break;
+                }
+                case "vmeta": {
+                    int nSignals = readMapHeader(unpacker);
+                    for (int j = 0; j < nSignals; j++) {
+                        String signal = readKey(unpacker);
+                        if (signal != null) {
+                            signalMeta.put(signal, visitMetaMap(unpacker));
+                        }
+                    }
+                    break;
+                }
                 default:
-                    throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
+                    unpacker.skipValue(); // unknown keys are ignored
+                    break;
             }
         }
         return new MeldTableReader(name, signals.toArray(new String[0]), offsets, transforms, tableMeta, signalMeta);
@@ -151,25 +159,27 @@ public class MeldReader extends ReconReader {
     @Override
     protected final ReconObject visitObject(String name, MessageUnpacker unpacker) throws IOException {
         Map<String, Object> objectMeta = null;
-        int index = 0;
-        int length = 0;
-        int mapLength = unpacker.unpackMapHeader();
+        int index = -1;
+        int length = -1;
+        int mapLength = readMapHeader(unpacker);
         for (int i = 0; i < mapLength; i++) {
-            String entryName = unpacker.unpackString();
-            if (null == entryName) {
-                throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
-            } else switch (entryName) {
+            String entryName = readKey(unpacker);
+            if (entryName == null) {
+                continue;
+            }
+            switch (entryName) {
                 case "ometa":
                     objectMeta = visitMetaMap(unpacker);
                     break;
                 case "i":
-                    index = unpacker.unpackInt();
+                    index = readOffset(unpacker);
                     break;
                 case "l":
-                    length = unpacker.unpackInt();
+                    length = readOffset(unpacker);
                     break;
                 default:
-                    throw new IOException("Unknown field " + entryName + " in defintion of table " + name);
+                    unpacker.skipValue();
+                    break;
             }
         }
         OffsetLength offsetLength = new OffsetLength(index, length);
@@ -177,9 +187,7 @@ public class MeldReader extends ReconReader {
     }
 
     protected <T> T[] readSignal(Class<T> t, OffsetLength offsetLength) throws ReconException {
-        if (offsetLength.getOffset() == 0 || offsetLength.getLength() == 0) {
-            throw new ReconException("Cannot read signal as offset and length invalid " + offsetLength);
-        }
+        checkWritten(offsetLength, "signal");
         try {
             byte[] bytes = new byte[offsetLength.getLength()];
             if (offsetLength.getLength() == resource.read(offsetLength.getOffset(), bytes)) {
@@ -202,7 +210,15 @@ public class MeldReader extends ReconReader {
         }
     }
 
+    /** A placeholder offset or length means the data was never written (6.4). */
+    private static void checkWritten(OffsetLength offsetLength, String what) throws ReconException {
+        if (offsetLength.getOffset() <= 0 || offsetLength.getLength() <= 0) {
+            throw new ReconException("Missing data: the " + what + " was never written");
+        }
+    }
+
     protected Map<String, Object> readObject(OffsetLength offsetLength) throws ReconException {
+        checkWritten(offsetLength, "object");
         try {
             byte[] bytes = new byte[offsetLength.getLength()];
             if (offsetLength.getLength() == resource.read(offsetLength.getOffset(), bytes)) {

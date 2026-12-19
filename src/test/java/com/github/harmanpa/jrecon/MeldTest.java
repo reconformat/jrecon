@@ -47,12 +47,14 @@ public class MeldTest {
         for (String variable : table.getVariables()) {
             assertEquals(100000, table.getSignal(variable).length, variable);
         }
-        for (String variable : wallTable.getSignals()) {
+        for (String variable : wallTable.getVariables()) {
             assertArrayEquals(wallTable.getSignal(variable), table.getSignal(variable), variable);
         }
-        // Aliases are not compared: WallReader ignores their transforms (see
-        // WallTest.appliesAliasTransforms). The meld reads them correctly:
         assertEquals(-1.0, table.getSignal("99elbairav", Double.class)[0]);
+        // Aliases share their signal's block, so the meld holds the wall's 100
+        // columns, not 200 (it used to be about twice the wall's size)
+        assertTrue(meld.length() < WallTest.TEST_WALL.length() * 1.1,
+                meld.length() + " vs " + WallTest.TEST_WALL.length());
         reader.close();
         wall.close();
     }
