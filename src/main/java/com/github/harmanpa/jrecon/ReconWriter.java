@@ -23,15 +23,15 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.function.Function;
 import com.github.harmanpa.jrecon.exceptions.FinalizedException;
 import com.github.harmanpa.jrecon.exceptions.NotFinalizedException;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.exceptions.WriteOnlyException;
 import com.github.harmanpa.jrecon.utils.ExpandableByteBuffer;
-import com.google.common.base.Function;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.Maps;
-import com.google.common.collect.Sets;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -68,9 +68,9 @@ public abstract class ReconWriter extends ReconFile {
     public ReconWriter(File file) {
         this.file = file;
         this.defined = false;
-        this.tables = Maps.newHashMap();
-        this.objects = Maps.newHashMap();
-        this.meta = Maps.newHashMap();
+        this.tables = new LinkedHashMap<>();
+        this.objects = new LinkedHashMap<>();
+        this.meta = new LinkedHashMap<>();
         this.buffer = new ExpandableByteBuffer(ByteBuffer.allocate(8 * 1024 * 1024).order(ByteOrder.BIG_ENDIAN));
         this.bufferPacker = MessagePack.newDefaultBufferPacker();
     }
@@ -166,17 +166,17 @@ public abstract class ReconWriter extends ReconFile {
 
     @Override
     public final Map<String, Object> getFileMeta() {
-        return ImmutableMap.copyOf(meta);
+        return Collections.copyOf(meta);
     }
 
     @Override
     public final Map<String, ReconTable> getTables() {
-        return ImmutableMap.copyOf(tables);
+        return Collections.copyOf(tables);
     }
 
     @Override
     public final Map<String, ReconObject> getObjects() {
-        return ImmutableMap.copyOf(objects);
+        return Collections.copyOf(objects);
     }
 
     protected abstract ReconTable createTable(String name, Iterable<String> signals);
@@ -208,7 +208,7 @@ public abstract class ReconWriter extends ReconFile {
         }
     }
 
-    static final Map<Class<?>, Function<Object, Value>> VALUECONVERTERS = Maps.newHashMap();
+    static final Map<Class<?>, Function<Object, Value>> VALUECONVERTERS = new HashMap<>();
 
     static {
         VALUECONVERTERS.put(double.class, (v) -> ValueFactory.newFloat((double) v));
@@ -275,9 +275,9 @@ public abstract class ReconWriter extends ReconFile {
 
         ReconTableWriter(String name, Iterable<String> signals) {
             this.name = name;
-            this.signals = Sets.newLinkedHashSet(signals);
-            this.meta = Maps.newHashMap();
-            this.signalMeta = Maps.newHashMap();
+            this.signals = Collections.linkedSet(signals);
+            this.meta = new LinkedHashMap<>();
+            this.signalMeta = new LinkedHashMap<>();
         }
 
         protected void checkSignalExistence(String signal, boolean shouldExist) throws ReconException {
@@ -313,15 +313,15 @@ public abstract class ReconWriter extends ReconFile {
 
         @Override
         public final Map<String, Object> getTableMeta() {
-            return ImmutableMap.copyOf(meta);
+            return Collections.copyOf(meta);
         }
 
         @Override
         public final Map<String, Object> getSignalMeta(String signal) {
             if (signalMeta.containsKey(signal)) {
-                return ImmutableMap.copyOf(signalMeta.get(signal));
+                return Collections.copyOf(signalMeta.get(signal));
             }
-            return ImmutableMap.of();
+            return Collections.emptyMap();
         }
 
         @Override
@@ -358,7 +358,7 @@ public abstract class ReconWriter extends ReconFile {
 
         ReconObjectWriter(String name) {
             this.name = name;
-            this.meta = Maps.newHashMap();
+            this.meta = new LinkedHashMap<>();
         }
 
         @Override
@@ -368,7 +368,7 @@ public abstract class ReconWriter extends ReconFile {
 
         @Override
         public final Map<String, Object> getObjectMeta() {
-            return ImmutableMap.copyOf(meta);
+            return Collections.copyOf(meta);
         }
 
         @Override

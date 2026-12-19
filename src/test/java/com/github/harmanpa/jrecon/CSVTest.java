@@ -5,6 +5,7 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.csv.Csv;
 import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -28,13 +29,16 @@ public class CSVTest {
         try (InputStream is = getClass().getClassLoader()
                 .getResourceAsStream("Modelica.Mechanics.Rotational.Examples.CoupledClutches.txt")) {
             assertNotNull(is, "test resource missing");
-            CSVParser parser = CSVFormat.newFormat('\t')
-                    .withHeader()
-                    .withIgnoreSurroundingSpaces()
-                    .withIgnoreEmptyLines().parse(new InputStreamReader(is, StandardCharsets.UTF_8));
+            CSVParser parser = CSVFormat.TDF.builder()
+                    .setHeader()
+                    .setSkipHeaderRecord(true)
+                    .setIgnoreSurroundingSpaces(true)
+                    .setIgnoreEmptyLines(true)
+                    .get()
+                    .parse(new InputStreamReader(is, StandardCharsets.UTF_8));
             MeldWriter meld = new MeldWriter(f);
-            Meld.csv2meld(parser, (String h) -> h.substring(0, h.lastIndexOf('[')).trim(),
-                    Meld.defaultValueExtractor(), meld);
+            Csv.csv2meld(parser, (String h) -> h.substring(0, h.lastIndexOf('[')).trim(),
+                    Csv.defaultValueExtractor(), meld);
         }
         MeldReader reader = new MeldReader(new FileRandomAccessResource(f));
         ReconTable table = reader.getTables().get("csv");

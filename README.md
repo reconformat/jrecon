@@ -19,6 +19,10 @@ Requires Java 17 or later. The Maven Wrapper fetches Maven itself:
 ./mvnw verify -DexcludedGroups=network    # skip the test that reads a file from GitHub
 ```
 
+jrecon depends on `msgpack-core` and `commons-compress`. CSV conversion
+(`com.github.harmanpa.jrecon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
+optional dependency: add it to your own build to use that class.
+
 
 # Recon File Format
 

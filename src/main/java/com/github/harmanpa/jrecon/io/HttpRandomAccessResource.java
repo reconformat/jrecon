@@ -23,25 +23,51 @@
  */
 package com.github.harmanpa.jrecon.io;
 
-import com.google.common.io.ByteStreams;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
-import org.apache.http.HttpEntity;
-import org.apache.http.HttpResponse;
-import org.apache.http.client.HttpClient;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.impl.client.DefaultHttpClient;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 
 /**
+ * Reads a resource over HTTP with Range requests, through the JDK's
+ * {@link HttpClient}. One client is shared by every instance unless one is
+ * given; redirects are followed.
  *
  * @author pete
  */
 public class HttpRandomAccessResource implements RandomAccessResource {
 
+    private static final long serialVersionUID = 1L;
+
+    private static final class Shared {
+        static final HttpClient CLIENT = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(30))
+                .build();
+    }
+
     private final URI uri;
+    private final transient HttpClient client;
 
     public HttpRandomAccessResource(URI uri) {
+        this(uri, null);
+    }
+
+    /**
+     * @param uri the resource
+     * @param client the client to use (for proxies, authentication or
+     * timeouts), or null for a shared default client
+     */
+    public HttpRandomAccessResource(URI uri, HttpClient client) {
         this.uri = uri;
+        this.client = client;
+    }
+
+    private HttpClient client() {
+        return client != null ? client : Shared.CLIENT;
     }
 
     @Override
@@ -51,15 +77,32 @@ public class HttpRandomAccessResource implements RandomAccessResource {
 
     @Override
     public int read(long location, byte[] bytes) throws IOException {
-        HttpGet get = new HttpGet(uri);
-        get.addHeader("Range", "bytes=" + Long.toString(location) + "-" + Integer.toString((int) location + bytes.length - 1));
-        HttpClient client = new DefaultHttpClient();
-        HttpResponse response = client.execute(get);
-        if (response.getStatusLine().getStatusCode() == 206) {
-            HttpEntity entity = response.getEntity();
-            return ByteStreams.read(entity.getContent(), bytes, 0, bytes.length);
+        if (bytes.length == 0) {
+            return 0;
         }
-        throw new IOException(response.getStatusLine().getReasonPhrase());
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .header("Range", "bytes=" + location + "-" + (location + bytes.length - 1))
+                .GET()
+                .build();
+        HttpResponse<InputStream> response;
+        try {
+            response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted reading " + uri, ex);
+        }
+        try (InputStream body = response.body()) {
+            switch (response.statusCode()) {
+                case 206:
+                    return body.readNBytes(bytes, 0, bytes.length);
+                case 200:
+                    // The server ignored Range and sent the whole resource
+                    body.skipNBytes(location);
+                    return body.readNBytes(bytes, 0, bytes.length);
+                default:
+                    throw new IOException("HTTP " + response.statusCode() + " reading " + uri);
+            }
+        }
     }
 
     @Override

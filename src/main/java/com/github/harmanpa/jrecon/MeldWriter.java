@@ -23,12 +23,12 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Collections;
 import com.github.harmanpa.jrecon.exceptions.FinalizedException;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.exceptions.TransposedException;
 import com.github.harmanpa.jrecon.utils.Compression;
 import com.github.harmanpa.jrecon.utils.ExpandableByteBuffer;
-import com.google.common.collect.ImmutableMap;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -322,7 +322,7 @@ public class MeldWriter extends ReconWriter {
 
         @Override
         public Map<String, Object> getFields() throws ReconException {
-            return ImmutableMap.copyOf(fieldData);
+            return Collections.copyOf(fieldData);
         }
 
         protected void writeData() throws ReconException {

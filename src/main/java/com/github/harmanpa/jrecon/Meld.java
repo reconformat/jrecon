@@ -24,10 +24,6 @@
 package com.github.harmanpa.jrecon;
 
 import com.github.harmanpa.jrecon.exceptions.ReconException;
-import com.google.common.base.Function;
-import com.google.common.base.Functions;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Iterators;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -35,12 +31,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVRecord;
 
 /**
  *
  * @author pete
+ * @see com.github.harmanpa.jrecon.csv.Csv for CSV conversion
  */
 public class Meld {
 
@@ -110,40 +105,5 @@ public class Meld {
         // Write
         writer.close();
         reader.close();
-    }
-
-    public static void csv2wall(CSVParser reader, Function<String, String> headerExtractor, Function<String, Object> valueExtractor, WallWriter writer) throws ReconException, IOException {
-        ReconTable table = writer.addTable("csv", Iterables.toArray(Iterables.transform(reader.getHeaderMap().keySet(), headerExtractor), String.class));
-        writer.finalizeDefinitions();
-        writer.flush();
-        for (CSVRecord row : reader) {
-            table.addRow(Iterators.toArray(Iterators.transform(row.iterator(), valueExtractor), Object.class));
-            writer.flush();
-        }
-        writer.close();
-    }
-
-    public static void csv2meld(CSVParser reader, Function<String, String> headerExtractor, Function<String, Object> valueExtractor, MeldWriter writer) throws IOException, ReconException {
-        ReconTable table = writer.addTable("csv", Iterables.toArray(Iterables.transform(reader.getHeaderMap().keySet(), headerExtractor), String.class));
-        writer.finalizeDefinitions();
-        writer.flush();
-        List<CSVRecord> rows = reader.getRecords();
-        for (String column : reader.getHeaderMap().keySet()) {
-            List<Object> values = new ArrayList<>(rows.size());
-            rows.stream().map((row) -> row.get(column)).forEachOrdered((entry) -> {
-                values.add(valueExtractor.apply(entry));
-            });
-            table.setSignal(headerExtractor.apply(column), values.toArray());
-            writer.flush();
-        }
-        writer.close();
-    }
-
-    public static Function<String, String> defaultHeaderExtractor() {
-        return Functions.identity();
-    }
-
-    public static Function<String, Object> defaultValueExtractor() {
-        return (String f) -> Double.valueOf(f);
     }
 }

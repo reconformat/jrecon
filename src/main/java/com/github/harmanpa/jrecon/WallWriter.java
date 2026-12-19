@@ -23,13 +23,11 @@
  */
 package com.github.harmanpa.jrecon;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.exceptions.TransposedException;
 import com.github.harmanpa.jrecon.exceptions.WriteOnlyException;
-import com.google.common.base.Predicate;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Lists;
-import com.google.common.collect.Sets;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
@@ -134,7 +132,7 @@ public class WallWriter extends ReconWriter {
 
         public WallTableWriter(String name, Iterable<String> signals) {
             super(name, signals);
-            this.aliases = Sets.newLinkedHashSet();
+            this.aliases = new LinkedHashSet<>();
         }
 
         @Override
@@ -161,7 +159,7 @@ public class WallWriter extends ReconWriter {
             checkNotFinalized();
             checkSignalExistence(of, true);
             checkSignalExistence(alias, false);
-            if (!Sets.filter(aliases, (Alias t) -> t.getAlias().equals(alias)).isEmpty()) {
+            if (aliases.stream().anyMatch(t -> t.getAlias().equals(alias))) {
                 throw new ReconException("Alias already exists");
             }
             Alias a = new Alias(alias, of, transform);
@@ -170,12 +168,12 @@ public class WallWriter extends ReconWriter {
 
         @Override
         public final Alias[] getAliases() {
-            return Iterables.toArray(aliases, Alias.class);
+            return aliases.toArray(new Alias[0]);
         }
 
         @Override
         public final String[] getVariables() {
-            List<String> vars = Lists.newArrayList();
+            List<String> vars = new ArrayList<>();
             aliases.forEach((alias) -> {
                 vars.add(alias.getAlias());
             });
