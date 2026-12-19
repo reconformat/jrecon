@@ -33,6 +33,11 @@ python ../recon-spec/tools/check.py java -cp "target/classes:$(cat target/cp.txt
 
 (On Windows, separate the classpath with `;`.)
 
+`com.github.harmanpa.jrecon.Write SCENARIO OUT` writes a scenario of recon-spec's read/write matrix
+(`matrix/README.md`) as a wall (`OUT` ending in `.wll`) or a meld, so the matrix can check that
+every implementation reads what jrecon writes. It exits 3 for float 32 in a wall, or for float 32
+in only some of a meld's columns: jrecon's `single` applies to a whole meld.
+
 ## Usage
 
 ```java
