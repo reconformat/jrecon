@@ -23,6 +23,7 @@
  */
 package com.github.harmanpa.jrecon;
 
+import com.github.harmanpa.jrecon.utils.Transforms;
 import com.github.harmanpa.jrecon.utils.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -262,6 +263,9 @@ public abstract class ReconWriter extends ReconFile {
             return ValueFactory.newNil();
         }
         Class<?> objectType = object.getClass();
+        if (object instanceof byte[]) {
+            return ValueFactory.newBinary((byte[]) object);
+        }
         if (objectType.isArray()) {
             int n = Array.getLength(object);
             if (n == 0) {
@@ -345,6 +349,10 @@ public abstract class ReconWriter extends ReconFile {
             checkNotFinalized();
             checkSignalExistence(of, true);
             checkSignalExistence(alias, false);
+            if (!Transforms.isValid(transform)) {
+                throw new ReconException("Invalid transform \"" + transform + "\" for alias " + alias
+                        + ": expected inv or aff(scale,offset) (CLARIFICATIONS 8.1)");
+            }
             aliases.put(alias, new Alias(alias, of, transform == null ? "" : transform));
         }
 

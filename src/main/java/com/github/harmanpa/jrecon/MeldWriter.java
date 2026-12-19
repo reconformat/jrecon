@@ -51,10 +51,29 @@ public class MeldWriter extends ReconWriter {
     private int maximumHeaderSize;
     private RandomAccessFile raf;
     private final boolean comp;
+    private final boolean single;
+    private final boolean large;
 
-    public MeldWriter(File file, boolean compressed) {
+    /** Offsets and lengths below this fit the 5 bytes reserved for each without {@code large}. */
+    static final long SMALL_LIMIT = 1L << 32;
+
+    /**
+     * @param compressed bz2-compress every block after the header
+     * @param single store floating-point data as float 32 (the header keeps
+     * full precision); otherwise float 64
+     * @param large reserve 9 bytes per offset in the header, for files of 4 GiB
+     * or more; otherwise 5, and a block that would start or be 4 GiB or more is
+     * refused before it is written (CLARIFICATIONS 6.1)
+     */
+    public MeldWriter(File file, boolean compressed, boolean single, boolean large) {
         super(file);
         this.comp = compressed;
+        this.single = single;
+        this.large = large;
+    }
+
+    public MeldWriter(File file, boolean compressed) {
+        this(file, compressed, false, false);
     }
 
     public MeldWriter(File file) {
@@ -190,6 +209,14 @@ public class MeldWriter extends ReconWriter {
         return comp;
     }
 
+    public boolean isSinglePrecision() {
+        return single;
+    }
+
+    public boolean isLarge() {
+        return large;
+    }
+
     private void pad(ExpandableByteBuffer buffer, int n) {
         for (int i = 0; i < n; i++) {
             buffer.put((byte) 0x00);
@@ -205,13 +232,17 @@ public class MeldWriter extends ReconWriter {
 
     @Override
     public void flush() throws IOException {
-        for (ReconObject object : getObjects().values()) {
-            MeldObjectWriter objectWriter = (MeldObjectWriter) object;
-            if (objectWriter.getOffsetLength().getOffset() != 0 && objectWriter.getOffsetLength().getLength() != 0) {
-                try {
-                    objectWriter.writeData();
-                } catch (ReconException ex) {
-                    throw new IOException(ex);
+        // An object's fields are all known at finalizeDefinitions: write each
+        // object once, at the first flush after it
+        if (defined) {
+            for (ReconObject object : getObjects().values()) {
+                MeldObjectWriter objectWriter = (MeldObjectWriter) object;
+                if (!objectWriter.isWritten()) {
+                    try {
+                        objectWriter.writeData();
+                    } catch (ReconException ex) {
+                        throw new IOException(ex);
+                    }
                 }
             }
         }
@@ -229,32 +260,60 @@ public class MeldWriter extends ReconWriter {
     }
 
     /**
-     * Placeholder for an offset or length not yet known: a 4-character
-     * string packs to 5 bytes, the size of any integer below 2^32, and reads
-     * as missing data rather than as an offset (CLARIFICATIONS 6.1, 6.4).
+     * Placeholders for an offset or length not yet known. A 4-character
+     * string packs to 5 bytes, the size of any integer below 2^32; an
+     * 8-character one to 9, the size of any uint64. Either reads as missing
+     * data rather than as an offset (CLARIFICATIONS 6.1, 6.4).
      */
     private static final String PLACEHOLDER = "\0\0\0\0";
+    private static final String LARGE_PLACEHOLDER = "\0\0\0\0\0\0\0\0";
 
     /**
      * Packs an offset or length (the placeholder while the block is unwritten)
-     * and returns how many of its 5 reserved bytes it left unused.
+     * and returns how many of its reserved bytes it left unused.
      */
-    private int writeOffset(MessageBufferPacker packer, OffsetLength ol, int value) throws IOException {
+    private int writeOffset(MessageBufferPacker packer, OffsetLength ol, long value) throws IOException {
         long start = packer.getTotalWrittenBytes();
         if (ol.getOffset() == 0 && ol.getLength() == 0) {
-            packer.packString(PLACEHOLDER);
+            packer.packString(large ? LARGE_PLACEHOLDER : PLACEHOLDER);
         } else {
-            packer.packInt(value);
+            packer.packLong(value);
         }
-        return 5 - (int) (packer.getTotalWrittenBytes() - start);
+        return (large ? 9 : 5) - (int) (packer.getTotalWrittenBytes() - start);
     }
 
-    private int offset() throws IOException {
-        int offset = buffer.position();
+    private long offset() throws IOException {
+        long offset = buffer.position();
         if (raf != null) {
-            offset += (int) raf.getFilePointer();
+            offset += raf.getFilePointer();
         }
         return offset;
+    }
+
+    /** Refuses a block whose offset or length wouldn't fit the header's reserved bytes. */
+    private void checkSize(long offset, long length, String what) throws ReconException {
+        if (!large && (offset >= SMALL_LIMIT || length >= SMALL_LIMIT)) {
+            throw new ReconException("Writing " + what + " at " + offset + " (" + length
+                    + " bytes) needs a meld of 4 GiB or more: create the MeldWriter with large = true");
+        }
+    }
+
+    /** Packs a column, as float 32 if {@code single}. */
+    private byte[] packColumn(Object[] data) throws IOException {
+        MessageBufferPacker packer = MessagePack.newDefaultBufferPacker();
+        packer.packArrayHeader(data.length);
+        for (Object value : data) {
+            if (value instanceof Double || value instanceof Float) {
+                if (single) {
+                    packer.packFloat(((Number) value).floatValue());
+                } else {
+                    packer.packDouble(((Number) value).doubleValue());
+                }
+            } else {
+                packer.packValue(objectToValue(value));
+            }
+        }
+        return packer.toByteArray();
     }
 
     class MeldTableWriter extends ReconTableWriter {
@@ -278,22 +337,21 @@ public class MeldWriter extends ReconWriter {
                 throw new ReconException(signal + " is an alias: write its signal, " + getAlias(signal).getOf());
             }
             checkSignalExistence(signal, true);
-            if (offsetLengths.containsKey(signal) && offsetLengths.get(signal).getLength() == 0 && offsetLengths.get(signal).getOffset() == 0) {
-                throw new FinalizedException("Signal already written");
+            if (offsetLengths.containsKey(signal)) {
+                throw new FinalizedException("Signal " + signal + " already written");
             }
             try {
-                int offset = offset();
-                MessageBufferPacker packer = MessagePack.newDefaultBufferPacker();
-                packer.packValue(objectToValue(data));
-                byte[] bytes = packer.toByteArray();
+                long offset = offset();
+                byte[] bytes = packColumn(data);
                 if (isCompressed()) {
                     bytes = Compression.compress(bytes);
                 }
+                checkSize(offset, bytes.length, "signal " + signal);
                 offsetLengths.put(signal, new OffsetLength(offset, bytes.length));
                 buffer.put(bytes);
                 setDefinitionsDirty();
             } catch (IOException ex) {
-                throw new ReconException("Could not write signal " + getName(), ex);
+                throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
             }
         }
 
@@ -329,11 +387,11 @@ public class MeldWriter extends ReconWriter {
 
         protected void writeData() throws ReconException {
             checkFinalized();
-            if (ol != null && ol.getLength() == 0 && ol.getOffset() == 0) {
-                throw new FinalizedException("Object already written");
+            if (isWritten()) {
+                throw new FinalizedException("Object " + getName() + " already written");
             }
             try {
-                int offset = offset();
+                long offset = offset();
                 MessageBufferPacker packer = MessagePack.newDefaultBufferPacker();
                 packer.packMapHeader(fieldData.size());
                 for (Map.Entry<String, Object> entry : fieldData.entrySet()) {
@@ -344,12 +402,17 @@ public class MeldWriter extends ReconWriter {
                 if (isCompressed()) {
                     bytes = Compression.compress(bytes);
                 }
+                checkSize(offset, bytes.length, "object " + getName());
                 ol = new OffsetLength(offset, bytes.length);
                 buffer.put(bytes);
                 setDefinitionsDirty();
             } catch (IOException ex) {
                 throw new ReconException("Could not write object " + getName(), ex);
             }
+        }
+
+        protected boolean isWritten() {
+            return ol != null;
         }
 
         protected OffsetLength getOffsetLength() {

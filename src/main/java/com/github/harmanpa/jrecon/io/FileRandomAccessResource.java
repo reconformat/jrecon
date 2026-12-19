@@ -49,8 +49,17 @@ public class FileRandomAccessResource implements RandomAccessResource {
 
     @Override
     public int read(long location, byte[] bytes) throws IOException {
+        // RandomAccessFile.read may return fewer bytes than asked for
         this.file.seek(location);
-        return this.file.read(bytes);
+        int total = 0;
+        while (total < bytes.length) {
+            int n = this.file.read(bytes, total, bytes.length - total);
+            if (n < 0) {
+                break;
+            }
+            total += n;
+        }
+        return total;
     }
 
     @Override

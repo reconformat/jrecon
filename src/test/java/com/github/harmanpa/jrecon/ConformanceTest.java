@@ -124,7 +124,7 @@ public class ConformanceTest {
         assertArrayEquals(new Double[]{0.0, 1.0}, t.getSignal("time", Double.class));
         ReconException ex = assertThrows(ReconException.class, () -> t.getSignal("x"));
         assertTrue(ex.getMessage().contains("Missing data"), ex.getMessage());
-        assertThrows(ReconException.class, () -> reader.getObjects().get("o").getFields());
+        assertTrue(reader.getObjects().get("o").getFields().isEmpty(), "an object is written at the first flush");
         reader.close();
     }
 

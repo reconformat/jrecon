@@ -49,10 +49,7 @@ public class Compression {
         ByteArrayOutputStream baos;
         try (InputStream is = new BZip2CompressorInputStream(new ByteArrayInputStream(data))) {
             baos = new ByteArrayOutputStream(128);
-            int b;
-            while ((b = is.read()) > -1) {
-                baos.write(b);
-            }
+            is.transferTo(baos);
         }
         return baos.toByteArray();
     }

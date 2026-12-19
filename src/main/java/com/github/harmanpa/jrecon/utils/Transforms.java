@@ -23,97 +23,169 @@
  */
 package com.github.harmanpa.jrecon.utils;
 
-import java.util.ArrayList;
 import com.github.harmanpa.jrecon.exceptions.ReconException;
-import java.text.NumberFormat;
-import java.text.ParseException;
-import java.util.List;
+import java.math.BigInteger;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
+ * Alias transforms, recon-spec CLARIFICATIONS section 8: {@code inv} and
+ * {@code aff(s,o)} (= {@code x*s + o}).
+ *
+ * <p>
+ * {@code inv} is a logical not on booleans and a negation on numbers;
+ * {@code aff} leaves booleans unchanged and gives a {@code Double} for any
+ * number, integers included. Other values (strings, nil, maps, ...) are
+ * unchanged by both. Numbers are parsed with {@link Double#parseDouble}, so
+ * the locale does not matter.
+ *
+ * <p>
+ * Readers go through {@link #apply} and {@link #applyArray}: a transform that
+ * does not follow the grammar is logged (once per string) and the values are
+ * returned untransformed (8.3). Writers check with {@link #isValid}.
  *
  * @author pete
  */
-public class Transforms {
+public final class Transforms {
 
-    public static <T> T[] applyArray(Class<T> t, T[] obj, String transform) throws ReconException {
-        if ("inv".equals(transform)) {
-            T[] out = Collections.newArray(t, obj.length);
-            for (int i = 0; i < obj.length; i++) {
-                out[i] = inverse(obj[i]);
-            }
-            return out;
-        }
-        if (transform.startsWith("aff")) {
-            Number[] args = parseAffine(transform);
-            T[] out = Collections.newArray(t, obj.length);
-            for (int i = 0; i < obj.length; i++) {
-                out[i] = affine(obj[i], args[0], args[1]);
-            }
-            return out;
-        }
-        if ("".equals(transform)) {
-            return obj;
-        }
-        throw new ReconException("Unsupported transform: " + transform);
+    private static final Logger LOG = Logger.getLogger(Transforms.class.getName());
+    private static final String NUMBER = "[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?";
+    private static final Pattern AFFINE = Pattern.compile("aff\\((" + NUMBER + "),(" + NUMBER + ")\\)");
+    private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
+
+    private Transforms() {
     }
 
-    public static <T> T apply(Class<T> t, T obj, String transform) throws ReconException {
-        if ("inv".equals(transform)) {
-            return inverse(obj);
+    /** A parsed transform. {@code null} from {@link #parse} means none. */
+    public static final class Transform {
+
+        private final boolean inverse;
+        private final double scale;
+        private final double offset;
+
+        private Transform(boolean inverse, double scale, double offset) {
+            this.inverse = inverse;
+            this.scale = scale;
+            this.offset = offset;
         }
-        if (transform.startsWith("aff")) {
-            Number[] args = parseAffine(transform);
-            return affine(obj, args[0], args[1]);
+
+        public Object apply(Object value) {
+            return inverse ? inverse(value) : affine(value, scale, offset);
         }
-        if ("".equals(transform)) {
-            return obj;
-        }
-        throw new ReconException("Unsupported transform: " + transform);
     }
 
-    
-    @SuppressWarnings("UnnecessaryBoxing")
-    private static <T> T inverse(T obj) throws ReconException {
-        if (obj instanceof Double) {
-            return (T) Double.valueOf(-1.0 * ((Double) obj));
+    /**
+     * Parses a transform string. Spaces are ignored (8.1).
+     *
+     * @return the transform, or {@code null} for the empty string (or null)
+     * @throws ReconException if the string does not follow the grammar of 8.1
+     */
+    public static Transform parse(String transform) throws ReconException {
+        if (transform == null) {
+            return null;
         }
-        if (obj instanceof Integer) {
-            return (T) Integer.valueOf(-1 * ((Integer) obj));
+        String t = transform.replace(" ", "");
+        if (t.isEmpty()) {
+            return null;
         }
-        if (obj instanceof Boolean) {
-            return (T) Boolean.valueOf(!((Boolean) obj));
+        if ("inv".equals(t)) {
+            return new Transform(true, -1, 0);
         }
-        throw new ReconException("Cannot invert " + obj);
-    }
-
-    @SuppressWarnings("UnnecessaryBoxing")
-    private static <T> T affine(T obj, Number a, Number b) throws ReconException {
-        if (obj instanceof Double) {
-            return (T) Double.valueOf(b.doubleValue() + a.doubleValue() * ((Double) obj));
-        }
-        if (obj instanceof Integer) {
-            return (T) Integer.valueOf(b.intValue() + a.intValue() * ((Integer) obj));
-        }
-        throw new ReconException("Cannot apply affine transform to " + obj);
-    }
-
-    private static Number[] parseAffine(String transform) throws ReconException {
-        List<String> strs = new ArrayList<>();
-        for (String part : transform.split("[(,)]")) {
-            if (!part.isEmpty()) {
-                strs.add(part);
+        Matcher m = AFFINE.matcher(t);
+        if (m.matches()) {
+            double scale = Double.parseDouble(m.group(1));
+            double offset = Double.parseDouble(m.group(2));
+            if (Double.isFinite(scale) && Double.isFinite(offset)) {
+                return new Transform(false, scale, offset);
             }
         }
-        Number[] out = new Number[2];
-        if (strs.size() == 3) {
-            try {
-                out[0] = NumberFormat.getInstance().parse(strs.get(1));
-                out[1] = NumberFormat.getInstance().parse(strs.get(2));
-            } catch (ParseException ex) {
-                throw new ReconException("Could not parse " + transform, ex);
-            }
-            return out;
+        throw new ReconException("Invalid transform \"" + transform + "\": expected inv or aff(scale,offset)");
+    }
+
+    /** True if the string is empty or a transform following the grammar of 8.1. */
+    public static boolean isValid(String transform) {
+        try {
+            parse(transform);
+            return true;
+        } catch (ReconException ex) {
+            return false;
         }
-        throw new ReconException("Could not parse " + transform);
+    }
+
+    /** The transform a reader should apply: none, with a warning, for an invalid string (8.3). */
+    private static Transform forReading(String transform) {
+        try {
+            return parse(transform);
+        } catch (ReconException ex) {
+            if (WARNED.add(transform)) {
+                LOG.log(Level.WARNING, "{0}; values are returned untransformed", ex.getMessage());
+            }
+            return null;
+        }
+    }
+
+    /** Applies a transform to one value (see the class comment). */
+    public static Object apply(Object value, String transform) {
+        Transform t = forReading(transform);
+        return t == null ? value : t.apply(value);
+    }
+
+    /** Applies a transform to each value, into a new array (the input is not changed). */
+    public static Object[] applyArray(Object[] values, String transform) {
+        Transform t = forReading(transform);
+        if (t == null) {
+            return values;
+        }
+        Object[] out = new Object[values.length];
+        for (int i = 0; i < values.length; i++) {
+            out[i] = t.apply(values[i]);
+        }
+        return out;
+    }
+
+    /**
+     * Applies a transform and returns the values as {@code c}, converting
+     * numbers where that loses nothing (see {@link Collections#castArray}).
+     *
+     * @throws ReconException if a value can't be represented as {@code c},
+     * such as the doubles {@code aff} gives read as {@code Integer}
+     */
+    public static <T> T[] applyArray(Class<T> c, Object[] values, String transform) throws ReconException {
+        return Collections.castArray(c, applyArray(values, transform));
+    }
+
+    private static Object inverse(Object value) {
+        if (value instanceof Boolean) {
+            return !((Boolean) value);
+        }
+        if (value instanceof Double) {
+            return -((Double) value);
+        }
+        if (value instanceof Float) {
+            return -((Float) value);
+        }
+        if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            int v = ((Number) value).intValue();
+            return v == Integer.MIN_VALUE ? (Object) (-(long) v) : (Object) (-v);
+        }
+        if (value instanceof Long) {
+            long v = (Long) value;
+            return v == Long.MIN_VALUE ? BigInteger.valueOf(v).negate() : (Object) (-v);
+        }
+        if (value instanceof BigInteger) {
+            return ((BigInteger) value).negate();
+        }
+        return value;
+    }
+
+    private static Object affine(Object value, double scale, double offset) {
+        if (value instanceof Number) {
+            return ((Number) value).doubleValue() * scale + offset;
+        }
+        return value; // booleans and everything else
     }
 }

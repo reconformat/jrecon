@@ -23,6 +23,7 @@
  */
 package com.github.harmanpa.jrecon.utils;
 
+import com.github.harmanpa.jrecon.exceptions.ReconException;
 import java.lang.reflect.Array;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -64,5 +65,51 @@ public final class Collections {
     @SuppressWarnings("unchecked")
     public static <T> T[] newArray(Class<T> type, int length) {
         return (T[]) Array.newInstance(type, length);
+    }
+
+    /**
+     * The values as an array of {@code c}. A value already of that class (or
+     * nil) is kept; a number is converted only to {@code Double}, {@code Float}
+     * or {@code Number}, or, if it is an integer in range, to {@code Long} or
+     * {@code Integer}.
+     *
+     * @throws ReconException for a value that can't be represented as {@code c}
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T[] castArray(Class<T> c, Object[] values) throws ReconException {
+        if (c == Object.class || c.isInstance(values)) {
+            return (T[]) values;
+        }
+        T[] out = newArray(c, values.length);
+        for (int i = 0; i < values.length; i++) {
+            out[i] = cast(c, values[i]);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T cast(Class<T> c, Object value) throws ReconException {
+        if (value == null || c.isInstance(value)) {
+            return (T) value;
+        }
+        if (value instanceof Number) {
+            Number n = (Number) value;
+            if (c == Double.class) {
+                return (T) Double.valueOf(n.doubleValue());
+            }
+            if (c == Float.class) {
+                return (T) Float.valueOf(n.floatValue());
+            }
+            boolean integral = value instanceof Integer || value instanceof Long
+                    || value instanceof Short || value instanceof Byte || value instanceof java.math.BigInteger;
+            if (integral && c == Long.class && (!(value instanceof java.math.BigInteger) || ((java.math.BigInteger) value).bitLength() < 64)) {
+                return (T) Long.valueOf(n.longValue());
+            }
+            if (integral && c == Integer.class && (!(value instanceof java.math.BigInteger) || ((java.math.BigInteger) value).bitLength() < 32)
+                    && n.longValue() >= Integer.MIN_VALUE && n.longValue() <= Integer.MAX_VALUE) {
+                return (T) Integer.valueOf(n.intValue());
+            }
+        }
+        throw new ReconException("Cannot read " + value + " (" + value.getClass().getSimpleName() + ") as " + c.getSimpleName());
     }
 }
