@@ -5,51 +5,47 @@
  */
 package com.github.harmanpa.jrecon;
 
-import com.github.harmanpa.jrecon.exceptions.ReconException;
 import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
-import com.google.common.base.Function;
-import java.io.File;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import org.junit.Assert;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- *
- * @author pete
+ * Converts the tab-separated Dymola export in the test resources to a meld.
  */
 public class CSVTest {
 
     @Test
-    public void csv2wall() {
-        try {
-            InputStream is = ClassLoader.getSystemResourceAsStream("Modelica.Mechanics.Rotational.Examples.CoupledClutches.txt");
+    public void csv2meld(@TempDir Path dir) throws Exception {
+        java.io.File f = dir.resolve("clutches.mld").toFile();
+        try (InputStream is = getClass().getClassLoader()
+                .getResourceAsStream("Modelica.Mechanics.Rotational.Examples.CoupledClutches.txt")) {
+            assertNotNull(is, "test resource missing");
             CSVParser parser = CSVFormat.newFormat('\t')
                     .withHeader()
                     .withIgnoreSurroundingSpaces()
-                    .withIgnoreEmptyLines().parse(new InputStreamReader(is));
-
-            File f = File.createTempFile("test", ".mld");
-            // Create the wall object with a file object to write to
+                    .withIgnoreEmptyLines().parse(new InputStreamReader(is, StandardCharsets.UTF_8));
             MeldWriter meld = new MeldWriter(f);
-            Meld.csv2meld(parser, (String f1) -> f1.substring(0, f1.lastIndexOf('[')).trim(), Meld.defaultValueExtractor(), meld);
-
-            MeldReader reader = new MeldReader(new FileRandomAccessResource(f));
-            for(ReconTable table : reader.getTables().values()) {
-                for(String variable : table.getVariables()) {
-                    System.out.println(variable + " (" + Integer.toString(table.getSignal(variable).length) + ")");
-                }
-            }
-        } catch (IOException ex) {
-            Assert.fail(ex.toString());
-        } catch (ReconException ex) {
-            Logger.getLogger(CSVTest.class.getName()).log(Level.SEVERE, null, ex);
+            Meld.csv2meld(parser, (String h) -> h.substring(0, h.lastIndexOf('[')).trim(),
+                    Meld.defaultValueExtractor(), meld);
         }
-
+        MeldReader reader = new MeldReader(new FileRandomAccessResource(f));
+        ReconTable table = reader.getTables().get("csv");
+        assertNotNull(table);
+        String[] variables = table.getVariables();
+        assertEquals("time", variables[0]);
+        assertEquals("J1.flange_a.phi", variables[1]);
+        for (String variable : variables) {
+            assertEquals(499, table.getSignal(variable).length, variable);
+        }
+        assertEquals(0.0, table.getSignal("time", Double.class)[0]);
+        reader.close();
     }
 }

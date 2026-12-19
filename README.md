@@ -6,8 +6,18 @@ Web and network friendly simulation data formats, Java interface.
 Implementation Copyright 2014-2016 CyDesign Limited
 
 See also:
-* Python interface: https://github.com/xogeny/recon
-* C interface: https://github.com/harmanpa/crecon
+* Specification: https://github.com/reconformat/recon-spec
+* Python interface: https://github.com/reconformat/pyrecon
+* C interface: https://github.com/reconformat/crecon
+
+## Building
+
+Requires Java 17 or later. The Maven Wrapper fetches Maven itself:
+
+```
+./mvnw verify                             # build and test
+./mvnw verify -DexcludedGroups=network    # skip the test that reads a file from GitHub
+```
 
 
 # Recon File Format

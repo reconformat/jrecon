@@ -23,34 +23,34 @@
  */
 package com.github.harmanpa.jrecon;
 
-import com.github.harmanpa.jrecon.exceptions.ReconException;
+import com.github.harmanpa.jrecon.io.FileRandomAccessResource;
 import com.github.harmanpa.jrecon.io.HttpRandomAccessResource;
 import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- *
- * @author pete
+ * Reads fullRobot.mld over HTTP from GitHub. Needs network access: exclude
+ * with -DexcludedGroups=network.
  */
+@Tag("network")
 public class MeldRemoteReadTest {
+
+    static final String URL =
+            "https://raw.githubusercontent.com/reconformat/jrecon/master/src/test/resources/samples/fullRobot.mld";
+
     @Test
-    public void test() {
-        try {
-            String url = "http://github.com/harmanpa/jrecon/blob/master/src/test/resources/samples/fullRobot.mld?raw=true";
-            String signal = "axis1.gear.bearingFriction.flange_a.phi";
-            MeldReader reader = new MeldReader(new HttpRandomAccessResource(new URI(url)));
-            ReconTable table = reader.findTableForSignal(signal);
-            @SuppressWarnings("MismatchedReadAndWriteOfArray")
-            Double[] t = table.getSignal("Time", Double.class);
-            Double[] x = table.getSignal(signal, Double.class);
-            System.out.println(x.length);
-        } catch (ReconException | URISyntaxException ex) {
-            Logger.getLogger(MeldRemoteReadTest.class.getName()).log(Level.SEVERE, null, ex);
-            Assert.fail(ex.toString());
-        }
+    public void readsASignalOverHttp() throws Exception {
+        String signal = "axis1.gear.bearingFriction.flange_a.phi";
+        MeldReader remote = new MeldReader(new HttpRandomAccessResource(new URI(URL)));
+        MeldReader local = new MeldReader(new FileRandomAccessResource(MeldReadTest.FULL_ROBOT));
+        ReconTable table = remote.findTableForSignal(signal);
+        ReconTable localTable = local.findTableForSignal(signal);
+        assertArrayEquals(localTable.getSignal("Time", Double.class), table.getSignal("Time", Double.class));
+        assertArrayEquals(localTable.getSignal(signal, Double.class), table.getSignal(signal, Double.class));
+        remote.close();
+        local.close();
     }
 }

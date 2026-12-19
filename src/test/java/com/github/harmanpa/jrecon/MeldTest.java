@@ -23,36 +23,37 @@
  */
 package com.github.harmanpa.jrecon;
 
-import com.github.harmanpa.jrecon.exceptions.ReconException;
 import java.io.File;
-import java.io.IOException;
-import org.junit.Assert;
-import org.junit.Test;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- *
- * @author pete
+ * Converts crecon's 100,000-row test.wll to a meld and compares the two.
  */
 public class MeldTest {
 
     @Test
-    public void test() {
-        try {
-            File f = new File(new File(System.getProperty("user.dir")), "src/test/resources/samples/test.wll");
-            File f2 = new File("target/test.mld");
-            if (f2.exists()) {
-                f2.delete();
-            }
-            f2.createNewFile();
-            Meld.wallToMeld(f, f2);
-            MeldReader reader = new MeldReader(f2);
-            for(ReconTable table : reader.getTables().values()) {
-                for(String signal : table.getSignals()) {
-                    System.out.println(table.getName() + ":" + signal + "(" + Integer.toString(table.getSignal(signal).length) + ")");
-                }
-            }
-        } catch (ReconException | IOException ex) {
-            Assert.fail(ex.getMessage());
+    public void wallToMeld(@TempDir Path dir) throws Exception {
+        File meld = dir.resolve("test.mld").toFile();
+        Meld.wallToMeld(WallTest.TEST_WALL, meld);
+        MeldReader reader = new MeldReader(meld);
+        WallReader wall = new WallReader(WallTest.TEST_WALL);
+        ReconTable table = reader.getTables().get("myTable");
+        ReconTable wallTable = wall.getTables().get("myTable");
+        assertEquals(200, table.getVariables().length);
+        for (String variable : table.getVariables()) {
+            assertEquals(100000, table.getSignal(variable).length, variable);
         }
+        for (String variable : wallTable.getSignals()) {
+            assertArrayEquals(wallTable.getSignal(variable), table.getSignal(variable), variable);
+        }
+        // Aliases are not compared: WallReader ignores their transforms (see
+        // WallTest.appliesAliasTransforms). The meld reads them correctly:
+        assertEquals(-1.0, table.getSignal("99elbairav", Double.class)[0]);
+        reader.close();
+        wall.close();
     }
 }
