@@ -30,6 +30,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -85,7 +86,7 @@ public class ConformanceTest {
     public void meldHeader(@TempDir Path dir) throws Exception {
         for (boolean compressed : new boolean[]{false, true}) {
             Map<Value, Value> h = header(writeMeld(dir, compressed, true));
-            assertEquals(compressed, get(h, "comp").asBooleanValue().getBoolean(), "comp is written");
+            assertEquals(compressed ? "\"gzip\"" : "false", get(h, "comp").toJson(), "comp is written (gzip when compressed)");
             assertNull(get(h, "fmeta"), "empty fmeta is omitted");
             Map<Value, Value> t = map(get(map(get(h, "tabs")), "T"));
             assertNull(get(t, "tmeta"), "empty tmeta is omitted");
@@ -100,6 +101,11 @@ public class ConformanceTest {
             assertEquals(get(x, "i"), get(negX, "i"), "an alias shares its signal's block");
             assertEquals(get(x, "l"), get(negX, "l"));
             assertEquals(get(x, "i"), get(sameX, "i"));
+            // 7.7: gzip shuffles columns of floats, and aliases carry their signal's filter
+            for (Map<Value, Value> v : List.of(x, negX, sameX)) {
+                assertEquals(compressed ? "\"shuffle\"" : null, v.containsKey(org.msgpack.value.ValueFactory.newString("f"))
+                        ? get(v, "f").toJson() : null);
+            }
             Map<Value, Value> vmeta = map(get(t, "vmeta"));
             assertEquals(2, vmeta.size(), "only variables with metadata, aliases included");
             assertNull(get(map(get(map(get(h, "objs")), "o")), "ometa"), "empty ometa is omitted");

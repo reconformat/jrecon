@@ -59,7 +59,9 @@ public abstract class ReconReader extends ReconFile implements Serializable {
     private Map<String, ReconTable> tables;
     private Map<String, ReconObject> objects;
     private Map<String, Object> meta;
-    private boolean comp = false;
+    private Codec codec = Codec.NONE;
+    /** The header's comp, as JSON, when it names a codec jrecon cannot decompress (7.5). */
+    private String unknownCodec;
     private boolean headerRead = false;
 
     private int readFixedHeader() throws IOException {
@@ -106,12 +108,7 @@ public abstract class ReconReader extends ReconFile implements Serializable {
                     this.objects = visitObjectMap(unpacker);
                     break;
                 case "comp":
-                    // Only true means compressed; absent or nil means false
-                    if (nextIs(unpacker, ValueType.BOOLEAN)) {
-                        this.comp = unpacker.unpackBoolean();
-                    } else {
-                        unpacker.skipValue();
-                    }
+                    visitComp(unpacker.unpackValue());
                     break;
                 default:
                     unpacker.skipValue(); // unknown keys are ignored
@@ -373,8 +370,66 @@ public abstract class ReconReader extends ReconFile implements Serializable {
         return true;
     }
 
+    /**
+     * CLARIFICATIONS 7.1 and 7.5: nil and false mean uncompressed, true bzip2,
+     * "gzip" gzip; anything else is a codec that cannot be decompressed.
+     */
+    private void visitComp(Value value) {
+        this.unknownCodec = null;
+        if (value.isNilValue()) {
+            this.codec = Codec.NONE;
+        } else if (value.isBooleanValue()) {
+            this.codec = value.asBooleanValue().getBoolean() ? Codec.BZIP2 : Codec.NONE;
+        } else if (value.isStringValue() && "gzip".equals(value.asStringValue().toString())) {
+            this.codec = Codec.GZIP;
+        } else {
+            this.codec = null;
+            this.unknownCodec = value.toJson();
+        }
+    }
+
+    /** Whether the data blocks are compressed, with any codec, known or not. */
     public boolean isCompressed() {
-        return comp;
+        readHeaderQuietly();
+        return codec != Codec.NONE;
+    }
+
+    /**
+     * How the data blocks are stored, or null if the header's {@code comp}
+     * names a codec jrecon cannot decompress (its data cannot be read, its
+     * header can).
+     */
+    public Codec getCodec() {
+        readHeaderQuietly();
+        return codec;
+    }
+
+    /**
+     * The codec to decompress data blocks with.
+     *
+     * @throws ReconException if {@code comp} names a codec jrecon cannot
+     * decompress (CLARIFICATIONS 7.4, 7.5)
+     */
+    protected Codec dataCodec() throws ReconException {
+        readHeaderQuietly();
+        if (codec == null) {
+            throw new ReconException("The data is stored with codec " + unknownCodec
+                    + ", which jrecon cannot decompress (comp in the header)");
+        }
+        return codec;
+    }
+
+    /** Whether {@code comp} is a string, which filters (7.7) require. */
+    protected boolean isStringComp() {
+        return codec == Codec.GZIP || (unknownCodec != null && unknownCodec.startsWith("\""));
+    }
+
+    private void readHeaderQuietly() {
+        try {
+            readHeader();
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        }
     }
 
     @Override

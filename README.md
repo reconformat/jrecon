@@ -18,7 +18,8 @@ Requires Java 17 or later. The Maven Wrapper fetches Maven itself:
 ./mvnw verify                             # build and test
 ```
 
-jrecon depends on `msgpack-core` and `commons-compress`. CSV conversion
+jrecon depends on `msgpack-core` and `commons-compress` (bzip2, for compressed melds written by
+older tools; gzip uses `java.util.zip`). CSV conversion
 (`com.github.harmanpa.jrecon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
 optional dependency: add it to your own build to use that class.
 
@@ -61,6 +62,29 @@ Meld.wallToMeld(new File("run.wll"), new File("run.mld"));
 
 `new MeldWriter(file, compressed, single, large)` writes a meld directly: `single` stores float 32
 data, `large` allows files of 4 GiB or more.
+
+### Compressed melds
+
+A meld's blocks can be compressed (recon-spec CLARIFICATIONS.md section 7). Choose the codec with
+`Codec`:
+
+```java
+new MeldWriter(file, Codec.GZIP)                     // comp "gzip": the default for compression
+new MeldWriter(file, Codec.BZIP2, single, large)     // comp true: for readers that predate gzip
+new MeldWriter(file, Codec.GZIP).setShuffle(false)   // gzip without the shuffle filter
+```
+
+`compressed = true` in the older constructors means gzip (jrecon used to write bzip2). With gzip,
+every column whose values are all floats (anything written with `setDoubles`, or a `setSignal`
+column of only `Double`/`Float`) is shuffled first: its records are stored as byte planes, which
+compresses floating-point data better, and its `toff` entry (and its aliases') carries
+`"f": "shuffle"`. Turn this off with `setShuffle(false)` before `finalizeDefinitions()`. Neither
+bzip2 nor uncompressed files are ever shuffled.
+
+Readers decompress gzip and bzip2 and undo the shuffle filter. A meld whose `comp` names any other
+codec opens, and its names and metadata can be read, but reading its data throws a
+`ReconException` naming the codec (`MeldReader.getCodec()` is null for it); so does a variable with
+a filter other than `shuffle`.
 
 
 # Recon File Format

@@ -50,15 +50,21 @@ public class MeldWriter extends ReconWriter {
     private boolean definitionsDirty = false;
     private int maximumHeaderSize;
     private RandomAccessFile raf;
-    private final boolean comp;
+    private final Codec codec;
+    private boolean shuffle = true;
     private final boolean single;
     private final boolean large;
 
     /** Offsets and lengths below this fit the 5 bytes reserved for each without {@code large}. */
     static final long SMALL_LIMIT = 1L << 32;
 
+    /** {@code "f": "shuffle"} packs to this many bytes, reserved in each toff entry when it may be written. */
+    private static final int FILTER_BYTES = 10;
+
     /**
-     * @param compressed bz2-compress every block after the header
+     * @param compressed compress every block after the header with gzip
+     * ({@link Codec#GZIP}; jrecon before this version used bzip2, still
+     * available as {@link Codec#BZIP2})
      * @param single store floating-point data as float 32 (the header keeps
      * full precision); otherwise float 64
      * @param large reserve 9 bytes per offset in the header, for files of 4 GiB
@@ -66,10 +72,26 @@ public class MeldWriter extends ReconWriter {
      * refused before it is written (CLARIFICATIONS 6.1)
      */
     public MeldWriter(File file, boolean compressed, boolean single, boolean large) {
+        this(file, compressed ? Codec.GZIP : Codec.NONE, single, large);
+    }
+
+    /**
+     * @param codec how every block after the header is stored
+     * (CLARIFICATIONS 7.1). With {@link Codec#GZIP}, columns of floats are
+     * also shuffled (7.7) unless {@link #setShuffle} turns that off.
+     * @param single store floating-point data as float 32; otherwise float 64
+     * @param large reserve 9 bytes per offset in the header, for files of
+     * 4 GiB or more
+     */
+    public MeldWriter(File file, Codec codec, boolean single, boolean large) {
         super(file);
-        this.comp = compressed;
+        this.codec = java.util.Objects.requireNonNull(codec, "codec");
         this.single = single;
         this.large = large;
+    }
+
+    public MeldWriter(File file, Codec codec) {
+        this(file, codec, false, false);
     }
 
     public MeldWriter(File file, boolean compressed) {
@@ -108,7 +130,17 @@ public class MeldWriter extends ReconWriter {
         // Absent comp means false, but readers that predate CLARIFICATIONS
         // (pyrecon 0.3) require it.
         bufferPacker.packString("comp");
-        bufferPacker.packBoolean(comp);
+        switch (codec) {
+            case GZIP:
+                bufferPacker.packString("gzip");
+                break;
+            case BZIP2:
+                bufferPacker.packBoolean(true);
+                break;
+            default:
+                bufferPacker.packBoolean(false);
+                break;
+        }
         // Write table definitions
         bufferPacker.packString("tabs");
         Collection<ReconTable> tables = getTables().values();
@@ -133,8 +165,10 @@ public class MeldWriter extends ReconWriter {
                 Alias alias = tableWriter.getAlias(variable);
                 OffsetLength ol = tableWriter.getSignalOffsetLength(alias == null ? variable : alias.getOf());
                 String transform = alias == null ? "" : alias.getTransform();
+                // An alias carries its signal's filter, as it shares its block
+                boolean shuffled = tableWriter.isShuffled(alias == null ? variable : alias.getOf());
                 bufferPacker.packString(variable);
-                bufferPacker.packMapHeader(transform.isEmpty() ? 2 : 3);
+                bufferPacker.packMapHeader(2 + (transform.isEmpty() ? 0 : 1) + (shuffled ? 1 : 0));
                 bufferPacker.packString("i");
                 lengthDifference += writeOffset(bufferPacker, ol, ol.getOffset());
                 bufferPacker.packString("l");
@@ -142,6 +176,13 @@ public class MeldWriter extends ReconWriter {
                 if (!transform.isEmpty()) {
                     bufferPacker.packString("t");
                     bufferPacker.packString(transform);
+                }
+                if (shuffled) {
+                    bufferPacker.packString("f");
+                    bufferPacker.packString("shuffle");
+                } else if (mayShuffle()) {
+                    // Reserved for a column not yet written
+                    lengthDifference += FILTER_BYTES;
                 }
             }
             if (!withMeta.isEmpty()) {
@@ -205,8 +246,39 @@ public class MeldWriter extends ReconWriter {
         definitionsDirty = true;
     }
 
+    /** Whether blocks are compressed, with either codec. */
     public boolean isCompressed() {
-        return comp;
+        return codec != Codec.NONE;
+    }
+
+    public Codec getCodec() {
+        return codec;
+    }
+
+    /** Whether columns of floats are shuffled (CLARIFICATIONS 7.7); only ever with gzip. */
+    public boolean isShuffle() {
+        return mayShuffle();
+    }
+
+    /**
+     * Whether to shuffle columns whose values are all floats before
+     * compressing them (CLARIFICATIONS 7.7): on by default, and only applied
+     * with {@link Codec#GZIP} (bzip2 files are for readers that predate
+     * filters). Set it before {@link #finalizeDefinitions()}.
+     *
+     * @return this writer
+     * @throws IllegalStateException after {@link #finalizeDefinitions()}
+     */
+    public MeldWriter setShuffle(boolean shuffle) {
+        if (defined) {
+            throw new IllegalStateException("Set shuffle before finalizeDefinitions()");
+        }
+        this.shuffle = shuffle;
+        return this;
+    }
+
+    private boolean mayShuffle() {
+        return shuffle && codec == Codec.GZIP;
     }
 
     public boolean isSinglePrecision() {
@@ -319,6 +391,7 @@ public class MeldWriter extends ReconWriter {
     class MeldTableWriter extends ReconTableWriter {
 
         private final Map<String, OffsetLength> offsetLengths;
+        private final java.util.Set<String> shuffled = new java.util.HashSet<>();
 
         public MeldTableWriter(String name, Iterable<String> signals) {
             super(name, signals);
@@ -334,7 +407,7 @@ public class MeldWriter extends ReconWriter {
         public void setSignal(String signal, Object... data) throws ReconException {
             checkWritable(signal);
             try {
-                writeColumn(signal, packColumn(data));
+                writeColumn(signal, packColumn(data), allFloats(data));
             } catch (IOException ex) {
                 throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
             }
@@ -354,7 +427,7 @@ public class MeldWriter extends ReconWriter {
                         packer.packDouble(v);
                     }
                 }
-                writeColumn(signal, packer.toByteArray());
+                writeColumn(signal, packer.toByteArray(), true);
             } catch (IOException ex) {
                 throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
             }
@@ -371,14 +444,38 @@ public class MeldWriter extends ReconWriter {
             }
         }
 
-        private void writeColumn(String signal, byte[] packed) throws ReconException {
+        /** Whether every value packs as a float (Double or Float, never null). */
+        private boolean allFloats(Object[] data) {
+            for (Object value : data) {
+                if (!(value instanceof Double || value instanceof Float)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        boolean isShuffled(String signal) {
+            return shuffled.contains(signal);
+        }
+
+        /** Writes a packed column; {@code floats} if it holds only floats of one width. */
+        private void writeColumn(String signal, byte[] packed, boolean floats) throws ReconException {
             try {
                 long offset = offset();
                 byte[] bytes = packed;
-                if (isCompressed()) {
-                    bytes = Compression.compress(bytes);
+                boolean filtered = false;
+                if (floats && mayShuffle()) {
+                    byte[] planes = Compression.shuffle(bytes);
+                    if (planes != null) {
+                        bytes = planes;
+                        filtered = true;
+                    }
                 }
+                bytes = Compression.compress(bytes, codec);
                 checkSize(offset, bytes.length, "signal " + signal);
+                if (filtered) {
+                    shuffled.add(signal);
+                }
                 offsetLengths.put(signal, new OffsetLength(offset, bytes.length));
                 buffer.put(bytes);
                 setDefinitionsDirty();
@@ -430,10 +527,7 @@ public class MeldWriter extends ReconWriter {
                     packer.packString(entry.getKey());
                     packer.packValue(objectToValue(entry.getValue()));
                 }
-                byte[] bytes = packer.toByteArray();
-                if (isCompressed()) {
-                    bytes = Compression.compress(bytes);
-                }
+                byte[] bytes = Compression.compress(packer.toByteArray(), codec);
                 checkSize(offset, bytes.length, "object " + getName());
                 ol = new OffsetLength(offset, bytes.length);
                 buffer.put(bytes);
