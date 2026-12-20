@@ -18,6 +18,9 @@ Sibling implementations: `../pyrecon` (reference), `../crecon` (C).
 
 Tests need no network: HTTP is tested against an in-process server.
 
+`verify` also builds the sources and javadoc jars (Maven Central needs both), so a javadoc error
+(doclint, minus missing comments) fails the build.
+
 - Java 17+ (`maven.compiler.release` 17); CI (`.github/workflows/ci.yml`) builds on JDK 17, 21
   and 25 (Linux) and 21 (Windows).
 - Tests are JUnit Jupiter (JUnit 6 BOM). The enforcer bans `junit:junit` and the vintage engine:
@@ -39,7 +42,9 @@ Tests need no network: HTTP is tested against an in-process server.
 
 ## Architecture
 
-Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harmanpa:jrecon`).
+Package `io.github.reconformat.recon`, Maven `io.github.reconformat:jrecon` 2.x on Maven Central.
+1.x was `com.github.harmanpa.jrecon` / `com.github.harmanpa:jrecon` on JitPack; `MIGRATING.md`
+lists everything that changed since 1.5 (keep it current when behaviour changes before a release).
 
 - `ReconFile` - common abstract API: tables, objects, file metadata, `finalizeDefinitions()`, `flush()`.
 - `ReconWriter` / `ReconReader` - shared writer/reader bases. Writers build everything in an
@@ -74,10 +79,10 @@ Package `com.github.harmanpa.jrecon` (published via jitpack as `com.github.harma
   values refused; the meld and wall readers decode without boxing) and `setDoubles` (meld writer
   packs directly, float 32 with `single`). Both are default methods on `ReconTable`.
 - No `module-info.java`: msgpack-core 0.9.12 declares no module name, so the jar carries
-  `Automatic-Module-Name: com.github.harmanpa.jrecon` instead.
+  `Automatic-Module-Name: io.github.reconformat.recon` instead.
 - `Dump` - canonical JSON of a wall or meld (recon-spec fixtures/README.md); `Dump.open(path)`
   picks the reader from the identifier. `main` makes jrecon a `tools/check.py` reader:
-  `python ../recon-spec/tools/check.py java -cp CLASSPATH com.github.harmanpa.jrecon.Dump`.
+  `python ../recon-spec/tools/check.py java -cp CLASSPATH io.github.reconformat.recon.Dump`.
 - `Meld` - `wall2meld` (+ `main` for wall->meld). `csv/Csv` - `csv2wall`, `csv2meld` (needs commons-csv).
 - `utils/Transforms` (`inv`, `aff(s,o)`), `utils/Compression` (bzip2 via commons-compress, gzip,
   and the 7.7 `shuffle`/`unshuffle` filter).
@@ -131,5 +136,26 @@ other tests read.
 
 `src/test/resources/samples/`: `test.wll` (written by crecon, 100 000 rows) and `broken_test.wll`
 (its first entry's length is 0, so no rows can be read and it reads as truncated).
+
+## Licence
+
+MIT, two holders in `LICENSE`: CyDesign Limited (2014-2016) and CAE Tech Limited (2026). Source
+files with the CyDesign header keep it and carry a `Copyright (c) 2026 CAE Tech Limited` line
+once changed in the modernisation; files new since then have the short CAE Tech header with
+`SPDX-License-Identifier: MIT` (copy it from `Codec.java`). `mvnw`/`mvnw.cmd` are Apache-2.0 and
+keep their headers. The POM's `<licenses>`, `<organization>` and `<developers>` say the same.
+
+## Releasing
+
+`.github/workflows/release.yml` runs on a `v*` tag that must equal the POM `<version>`:
+`./mvnw -P release deploy` on Java 17 signs with GPG (`maven-gpg-plugin`, passphrase in
+`MAVEN_GPG_PASSPHRASE`) and publishes through the Central Portal (`central-publishing-maven-plugin`,
+server id `central`, `autoPublish`), then `gh release create` attaches the jars. Signing and
+publishing exist only in the `release` profile. Secrets: `CENTRAL_USERNAME`, `CENTRAL_TOKEN`
+(a Central Portal user token), `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`; the one-time setup is in
+the README. Dry run: `./mvnw -P release -Dgpg.skip verify`. Never run `deploy` locally.
+
+recon-spec's matrix workflow (`../recon-spec/.github/workflows/matrix.yml`) runs
+`io.github.reconformat.recon.Write` and `.Dump` from jrecon master.
 
 The work plan for modernising all implementations is in `../PLAN.md`.

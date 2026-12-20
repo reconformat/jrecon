@@ -3,7 +3,18 @@ jrecon
 
 Web and network friendly simulation data formats, Java interface.
 
-Implementation Copyright 2014-2016 CyDesign Limited
+```xml
+<dependency>
+    <groupId>io.github.reconformat</groupId>
+    <artifactId>jrecon</artifactId>
+    <version>2.0.0</version>
+</dependency>
+```
+
+Java package `io.github.reconformat.recon`. jrecon 2.0 replaces 1.x
+(`com.github.harmanpa:jrecon`, package `com.github.harmanpa.jrecon`, on JitPack): see
+[MIGRATING.md](MIGRATING.md) for the new coordinates, the import change and what behaves
+differently.
 
 See also:
 * Specification: https://github.com/reconformat/recon-spec
@@ -20,21 +31,21 @@ Requires Java 17 or later. The Maven Wrapper fetches Maven itself:
 
 jrecon depends on `msgpack-core` and `commons-compress` (bzip2, for compressed melds written by
 older tools; gzip uses `java.util.zip`). CSV conversion
-(`com.github.harmanpa.jrecon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
+(`io.github.reconformat.recon.csv.Csv`) also needs `org.apache.commons:commons-csv`, which is an
 optional dependency: add it to your own build to use that class.
 
 The tests include every conformance fixture from
-[recon-spec](https://github.com/reconformat/recon-spec). `com.github.harmanpa.jrecon.Dump FILE`
+[recon-spec](https://github.com/reconformat/recon-spec). `io.github.reconformat.recon.Dump FILE`
 prints a file as the fixtures' canonical JSON, so recon-spec's checker can also run jrecon directly:
 
 ```
 ./mvnw -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt
-python ../recon-spec/tools/check.py java -cp "target/classes:$(cat target/cp.txt)" com.github.harmanpa.jrecon.Dump
+python ../recon-spec/tools/check.py java -cp "target/classes:$(cat target/cp.txt)" io.github.reconformat.recon.Dump
 ```
 
 (On Windows, separate the classpath with `;`.)
 
-`com.github.harmanpa.jrecon.Write SCENARIO OUT` writes a scenario of recon-spec's read/write matrix
+`io.github.reconformat.recon.Write SCENARIO OUT` writes a scenario of recon-spec's read/write matrix
 (`matrix/README.md`) as a wall (`OUT` ending in `.wll`) or a meld, so the matrix can check that
 every implementation reads what jrecon writes. It exits 3 for float 32 in a wall, or for float 32
 in only some of a meld's columns: jrecon's `single` applies to a whole meld.
@@ -141,25 +152,58 @@ responsive interfaces and better data management practices and
 capacity.  The meld format is designed for this use case.
 
 
-# Usage
+# Licence
 
-To use from Maven, add the following to pom.xml:
+jrecon is released under the MIT licence ([LICENSE](LICENSE)):
+
+- Copyright (c) 2014-2016 CyDesign Limited (the original implementation)
+- Copyright (c) 2026 CAE Tech Limited (the 2.0 modernisation)
+
+Third-party code and dependencies:
+
+- `utils/ExpandableByteBuffer.java` is derived from `ExpandableByteBuffer` by Martin Tuskevicius
+  (2010, [DudeMartin](https://github.com/DudeMartin)), adapted for jrecon in 2014 and kept with
+  his `@author` tag. Where the original was published, and under what terms, was not recorded; the
+  MIT notice covers the changes made for jrecon.
+- `mvnw` and `mvnw.cmd`, the Maven Wrapper scripts, are from the Apache Maven project under the
+  Apache License 2.0 and keep their own headers. They are build tools, not part of the jar.
+- Runtime dependencies: `org.msgpack:msgpack-core` (Apache License 2.0) and
+  `org.apache.commons:commons-compress` (Apache License 2.0; it brings commons-codec, commons-io
+  and commons-lang3, all Apache License 2.0).
+- Optional: `org.apache.commons:commons-csv` (Apache License 2.0), only for `csv.Csv`.
+
+# Releasing
+
+Releases go to Maven Central through the [Central Portal](https://central.sonatype.com).
+Pushing a tag `v<version>` that matches the POM's `<version>` runs
+`.github/workflows/release.yml`: it builds and tests on Java 17, signs the jar, sources jar,
+javadoc jar and POM with GPG, publishes them (`./mvnw -P release deploy`, using
+`central-publishing-maven-plugin`), and makes a GitHub release with the jars. The `release`
+profile is the only place signing and publishing happen; ordinary builds and CI never need GPG or
+credentials. To check the release artifacts locally without signing:
 
 ```
-	<repositories>
-		<repository>
-		    <id>jitpack.io</id>
-		    <url>https://jitpack.io</url>
-		</repository>
-	</repositories>
+./mvnw -P release -Dgpg.skip verify     # target/jrecon-<version>{,-sources,-javadoc}.jar
 ```
 
-and
+One-time setup, by an owner of the reconformat GitHub organisation:
 
-```
-	<dependency>
-	    <groupId>com.github.harmanpa</groupId>
-	    <artifactId>jrecon</artifactId>
-	    <version>v1.5.0</version>
-	</dependency>
-```
+1. Sign in to https://central.sonatype.com (a GitHub login works) and add the namespace
+   `io.github.reconformat`. Verify it as the portal instructs for a GitHub organisation: create a
+   temporary public repository in the reconformat organisation named with the verification key
+   it shows, press Verify, then delete the repository.
+2. In the portal, under your account, generate a user token. It is a username and a password
+   pair (not your login).
+3. Create a GPG signing key (`gpg --full-generate-key`, RSA 4096 or ed25519, with a passphrase),
+   and publish its public key to a keyserver Central checks, e.g.
+   `gpg --keyserver keyserver.ubuntu.com --send-keys KEYID`.
+4. Add four repository secrets to reconformat/jrecon (Settings, Secrets and variables, Actions):
+   - `CENTRAL_USERNAME`: the token's username
+   - `CENTRAL_TOKEN`: the token's password
+   - `GPG_PRIVATE_KEY`: the output of `gpg --armor --export-secret-keys KEYID`
+   - `GPG_PASSPHRASE`: the key's passphrase
+
+Then, for each release: set `<version>` in `pom.xml` (and the version in this README and
+MIGRATING.md), merge, and push the tag from master, e.g. `git tag v2.0.0 && git push origin v2.0.0`.
+The workflow publishes automatically once the Central Portal has validated the deployment;
+the artifacts appear on Maven Central within about half an hour.

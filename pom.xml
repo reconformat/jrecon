@@ -2,13 +2,40 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.github.harmanpa</groupId>
+    <groupId>io.github.reconformat</groupId>
     <artifactId>jrecon</artifactId>
-    <version>1.5.0</version>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
 
     <name>jrecon</name>
-    <url>https://github.com/harmanpa/jrecon</url>
+    <description>Java implementation of recon, network-friendly simulation results formats: wall (append-friendly, for writing while a simulation runs) and meld (archival, one read per signal, also over HTTP Range requests).</description>
+    <url>https://github.com/reconformat/jrecon</url>
+    <inceptionYear>2014</inceptionYear>
+
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/license/mit</url>
+            <distribution>repo</distribution>
+            <comments>Copyright (c) 2014-2016 CyDesign Limited; Copyright (c) 2026 CAE Tech Limited</comments>
+        </license>
+    </licenses>
+
+    <organization>
+        <name>CAE Tech Limited</name>
+        <url>https://github.com/reconformat</url>
+    </organization>
+
+    <developers>
+        <developer>
+            <id>reconformat</id>
+            <name>CAE Tech Limited</name>
+            <organization>CAE Tech Limited</organization>
+            <organizationUrl>https://github.com/reconformat</organizationUrl>
+            <url>https://github.com/reconformat</url>
+        </developer>
+    </developers>
+
     <contributors>
         <contributor>
             <name>Peter Harman</name>
@@ -18,6 +45,18 @@
             <name>Morgan Cameron</name>
         </contributor>
     </contributors>
+
+    <scm>
+        <connection>scm:git:https://github.com/reconformat/jrecon.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com/reconformat/jrecon.git</developerConnection>
+        <url>https://github.com/reconformat/jrecon</url>
+        <tag>HEAD</tag>
+    </scm>
+
+    <issueManagement>
+        <system>GitHub</system>
+        <url>https://github.com/reconformat/jrecon/issues</url>
+    </issueManagement>
 
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
@@ -56,7 +95,7 @@
             <version>1.28.0</version>
         </dependency>
         <dependency>
-            <!-- Only for com.github.harmanpa.jrecon.csv.Csv: users of it add commons-csv themselves -->
+            <!-- Only for io.github.reconformat.recon.csv.Csv: users of it add commons-csv themselves -->
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-csv</artifactId>
             <version>1.14.1</version>
@@ -111,6 +150,26 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-site-plugin</artifactId>
                     <version>3.22.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-javadoc-plugin</artifactId>
+                    <version>3.12.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-gpg-plugin</artifactId>
+                    <version>3.2.8</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.sonatype.central</groupId>
+                    <artifactId>central-publishing-maven-plugin</artifactId>
+                    <version>0.12.0</version>
                 </plugin>
             </plugins>
         </pluginManagement>
@@ -191,11 +250,84 @@
                 <configuration>
                     <archive>
                         <manifestEntries>
-                            <Automatic-Module-Name>com.github.harmanpa.jrecon</Automatic-Module-Name>
+                            <Automatic-Module-Name>io.github.reconformat.recon</Automatic-Module-Name>
                         </manifestEntries>
                     </archive>
                 </configuration>
             </plugin>
+            <plugin>
+                <!-- Maven Central requires a sources and a javadoc jar. Both are built by
+                     every verify, so a javadoc error fails CI rather than the release. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>attach-sources</id>
+                        <goals>
+                            <goal>jar-no-fork</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-javadoc-plugin</artifactId>
+                <configuration>
+                    <doclint>all,-missing</doclint>
+                    <quiet>true</quiet>
+                    <links>
+                        <link>https://javadoc.io/doc/org.msgpack/msgpack-core/0.9.12/</link>
+                    </links>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>attach-javadocs</id>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- Signs the artifacts and publishes them to Maven Central through the
+                 Central Portal: ./mvnw -P release deploy. Used by .github/workflows/release.yml
+                 on a v* tag; needs the "central" server credentials (a Central Portal user
+                 token) in settings.xml and a GPG key, with its passphrase in
+                 MAVEN_GPG_PASSPHRASE. Normal builds and CI never activate it. -->
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>validated</waitUntil>
+                            <deploymentName>jrecon ${project.version}</deploymentName>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
