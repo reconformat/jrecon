@@ -161,6 +161,10 @@ jrecon is released under the MIT licence ([LICENSE](LICENSE)):
 
 Third-party code and dependencies:
 
+- `utils/ExpandableByteBuffer.java` is derived from `ExpandableByteBuffer` by Martin Tuskevicius
+  (2010, [DudeMartin](https://github.com/DudeMartin)), adapted for jrecon in 2014 and kept with
+  his `@author` tag. Where the original was published, and under what terms, was not recorded; the
+  MIT notice covers the changes made for jrecon.
 - `mvnw` and `mvnw.cmd`, the Maven Wrapper scripts, are from the Apache Maven project under the
   Apache License 2.0 and keep their own headers. They are build tools, not part of the jar.
 - Runtime dependencies: `org.msgpack:msgpack-core` (Apache License 2.0) and
