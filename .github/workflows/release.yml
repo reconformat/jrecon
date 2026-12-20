@@ -1,0 +1,57 @@
+name: Release
+
+# Pushing a tag v<version> (matching the POM's <version>) builds and tests jrecon on Java 17,
+# signs it and publishes it to Maven Central through the Central Portal, then makes a
+# GitHub release with the jars. One-time setup (Central Portal namespace, user token,
+# GPG key, four repository secrets) is in the README under "Releasing".
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the GitHub release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          # Writes a settings.xml server "central" (the POM's publishingServerId) whose
+          # credentials come from these environment variables, and imports the GPG key.
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_TOKEN
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: Check the tag matches the POM version
+        run: |
+          version=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the POM version $version"
+            exit 1
+          fi
+      - name: Build, test, sign and publish
+        run: ./mvnw -B -ntp -P release deploy
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      - name: GitHub release
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "jrecon ${GITHUB_REF_NAME#v}" --generate-notes \
+            target/jrecon-*.jar target/jrecon-*.jar.asc
+        env:
+          GH_TOKEN: ${{ github.token }}
