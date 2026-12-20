@@ -111,10 +111,10 @@ public class WallWriter extends ReconWriter {
             byte[] bytes = bufferPacker.toByteArray();
             int variableHeaderSize = bytes.length;
             // Buffer fixed header
-            buffer.put(WALL_ID.getBytes());
-            buffer.putInteger(variableHeaderSize);
+            buffer.append(WALL_ID.getBytes());
+            buffer.appendInt(variableHeaderSize);
             // Buffer variable header
-            buffer.put(bytes);
+            buffer.append(bytes);
             bufferPacker.clear();
             defined = true;
         }
@@ -147,8 +147,8 @@ public class WallWriter extends ReconWriter {
                 bufferPacker.packString(getName());
                 bufferPacker.packValue(objectToValue(data));
                 byte[] bytes = bufferPacker.toByteArray();
-                buffer.putInteger(bytes.length);
-                buffer.put(bytes);
+                buffer.appendInt(bytes.length);
+                buffer.append(bytes);
                 bufferPacker.clear();
             } catch (IOException ex) {
                 throw new ReconException("Error writing new row", ex);
@@ -180,8 +180,8 @@ public class WallWriter extends ReconWriter {
                 bufferPacker.packString(name);
                 bufferPacker.packValue(objectToValue(value));
                 byte[] bytes = bufferPacker.toByteArray();
-                buffer.putInteger(bytes.length);
-                buffer.put(bytes);
+                buffer.appendInt(bytes.length);
+                buffer.append(bytes);
                 bufferPacker.clear();
             } catch (IOException ex) {
                 throw new ReconException("Error writing new field", ex);

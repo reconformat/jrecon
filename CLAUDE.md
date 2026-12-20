@@ -48,7 +48,8 @@ lists everything that changed since 1.5 (keep it current when behaviour changes 
 
 - `ReconFile` - common abstract API: tables, objects, file metadata, `finalizeDefinitions()`, `flush()`.
 - `ReconWriter` / `ReconReader` - shared writer/reader bases. Writers build everything in an
-  8 MB-initial `ExpandableByteBuffer` and pack msgpack by hand with `MessageBufferPacker`;
+  8 MB-initial `utils/ByteAccumulator` (grows by doubling; it replaced
+  1.x's `ExpandableByteBuffer`, whose origin and licence were unknown) and pack msgpack by hand with `MessageBufferPacker`;
   `objectToValue` maps Java types (numbers incl. `BigInteger`, booleans, String, `byte[]` as
   binary, any `Map`/`Collection`, arrays, nil) to msgpack values.
   Readers parse the header lazily on first access (`readHeader`).

@@ -33,14 +33,12 @@ import io.github.reconformat.recon.exceptions.FinalizedException;
 import io.github.reconformat.recon.exceptions.NotFinalizedException;
 import io.github.reconformat.recon.exceptions.ReconException;
 import io.github.reconformat.recon.exceptions.WriteOnlyException;
-import io.github.reconformat.recon.utils.ExpandableByteBuffer;
+import io.github.reconformat.recon.utils.ByteAccumulator;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Array;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -64,7 +62,7 @@ public abstract class ReconWriter extends ReconFile {
     private final Map<String, ReconTable> tables;
     private final Map<String, ReconObject> objects;
     private final Map<String, Object> meta;
-    protected final ExpandableByteBuffer buffer;
+    protected final ByteAccumulator buffer;
     protected final MessageBufferPacker bufferPacker;
 
     public ReconWriter(File file) {
@@ -73,7 +71,7 @@ public abstract class ReconWriter extends ReconFile {
         this.tables = new LinkedHashMap<>();
         this.objects = new LinkedHashMap<>();
         this.meta = new LinkedHashMap<>();
-        this.buffer = new ExpandableByteBuffer(ByteBuffer.allocate(8 * 1024 * 1024).order(ByteOrder.BIG_ENDIAN));
+        this.buffer = new ByteAccumulator(8 * 1024 * 1024);
         this.bufferPacker = MessagePack.newDefaultBufferPacker();
     }
 
@@ -193,7 +191,7 @@ public abstract class ReconWriter extends ReconFile {
     @Override
     public void flush() throws IOException {
         try (FileChannel channel = new FileOutputStream(file, defined).getChannel()) {
-            buffer.writeToChannel(channel);
+            buffer.writeTo(channel);
         }
     }
 

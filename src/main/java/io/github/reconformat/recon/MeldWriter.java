@@ -30,7 +30,7 @@ import io.github.reconformat.recon.exceptions.FinalizedException;
 import io.github.reconformat.recon.exceptions.ReconException;
 import io.github.reconformat.recon.exceptions.TransposedException;
 import io.github.reconformat.recon.utils.Compression;
-import io.github.reconformat.recon.utils.ExpandableByteBuffer;
+import io.github.reconformat.recon.utils.ByteAccumulator;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -228,16 +228,16 @@ public class MeldWriter extends ReconWriter {
                 randomAccessFile.write(bb.array(), 0, maximumHeaderSize);
                 randomAccessFile.seek(pointer);
             } else {
-                buffer.put(0, bb.array(), 0, maximumHeaderSize);
+                buffer.replace(0, bb.array(), 0, maximumHeaderSize);
             }
         } else {
             maximumHeaderSize = MELD_ID.getBytes().length + 4 + variableHeaderSize + lengthDifference;
             // Buffer fixed header
-            buffer.put(MELD_ID.getBytes());
-            buffer.putInteger(variableHeaderSize);
+            buffer.append(MELD_ID.getBytes());
+            buffer.appendInt(variableHeaderSize);
             // Buffer variable header
-            buffer.put(bufferPacker.toByteArray());
-            pad(buffer, lengthDifference);
+            buffer.append(bufferPacker.toByteArray());
+            buffer.appendZeros(lengthDifference);
             defined = true;
         }
         bufferPacker.clear();
@@ -290,12 +290,6 @@ public class MeldWriter extends ReconWriter {
         return large;
     }
 
-    private void pad(ExpandableByteBuffer buffer, int n) {
-        for (int i = 0; i < n; i++) {
-            buffer.put((byte) 0x00);
-        }
-    }
-
     private RandomAccessFile getRandomAccessFile() throws IOException {
         if (raf == null) {
             raf = new RandomAccessFile(file, "rw");
@@ -322,7 +316,7 @@ public class MeldWriter extends ReconWriter {
         if (definitionsDirty) {
             finalizeDefinitions();
         }
-        buffer.writeToRandomAccessFile(getRandomAccessFile());
+        buffer.writeTo(getRandomAccessFile());
     }
 
     @Override
@@ -356,7 +350,7 @@ public class MeldWriter extends ReconWriter {
     }
 
     private long offset() throws IOException {
-        long offset = buffer.position();
+        long offset = buffer.size();
         if (raf != null) {
             offset += raf.getFilePointer();
         }
@@ -478,7 +472,7 @@ public class MeldWriter extends ReconWriter {
                     shuffled.add(signal);
                 }
                 offsetLengths.put(signal, new OffsetLength(offset, bytes.length));
-                buffer.put(bytes);
+                buffer.append(bytes);
                 setDefinitionsDirty();
             } catch (IOException ex) {
                 throw new ReconException("Could not write signal " + signal + " of table " + getName(), ex);
@@ -531,7 +525,7 @@ public class MeldWriter extends ReconWriter {
                 byte[] bytes = Compression.compress(packer.toByteArray(), codec);
                 checkSize(offset, bytes.length, "object " + getName());
                 ol = new OffsetLength(offset, bytes.length);
-                buffer.put(bytes);
+                buffer.append(bytes);
                 setDefinitionsDirty();
             } catch (IOException ex) {
                 throw new ReconException("Could not write object " + getName(), ex);
