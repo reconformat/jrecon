@@ -46,6 +46,9 @@ jrecon 1.x stays available, unchanged, under its old coordinates: JitPack still 
   order and may hold `null` values (Guava's `ImmutableMap` could not, so metadata containing nil
   used to fail to read). `HttpRandomAccessResource` uses `java.net.http` (one shared client, or a
   `HttpClient` you pass in).
+- **`utils.ExpandableByteBuffer` is gone.** The writers' buffer is now `utils.ByteAccumulator`
+  (`ReconWriter.buffer`, for subclasses), a new class that grows by doubling. 1.x's class grew
+  1 KiB at a time, and its origin and licence could not be established.
 - **Codec.** `new MeldWriter(file, Codec.GZIP)`, `Codec.BZIP2` or `Codec.NONE`; the
   `boolean compressed` constructors remain (see below). `MeldReader.getCodec()` reports a file's.
 - **Offsets and lengths are `long`.** `new MeldWriter(file, codec, single, large)`: `large`
